@@ -7,6 +7,7 @@ import az.arena.icearena.exception.BadRequestException;
 import az.arena.icearena.exception.ResourceNotFoundException;
 import az.arena.icearena.repository.ReservationRepository;
 import az.arena.icearena.repository.SkateRepository;
+import az.arena.icearena.service.RealtimeEventService;
 import az.arena.icearena.service.ReservationActivationService;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -28,6 +29,7 @@ public class ReservationActivationServiceImpl implements ReservationActivationSe
 
     private final ReservationRepository reservationRepository;
     private final SkateRepository skateRepository;
+    private final RealtimeEventService realtimeEventService;
 
     @Override
     @Transactional
@@ -177,6 +179,11 @@ public class ReservationActivationServiceImpl implements ReservationActivationSe
             reservation.setSkateReservedAt(null);
             reservation.setSkateReservedBy(null);
             activated.add(reservationRepository.save(reservation));
+        }
+        if (!activated.isEmpty()) {
+            Reservation sample = activated.get(0);
+            String ownerUsername = sample.getUser() != null ? sample.getUser().getUsername() : "";
+            realtimeEventService.publish("RESERVATION_ACTIVATED", sample.getVoucherCode(), ownerUsername);
         }
         return activated;
     }

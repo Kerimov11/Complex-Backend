@@ -13,8 +13,11 @@ import az.arena.icearena.repository.ReservationRepository;
 import az.arena.icearena.repository.SessionRepository;
 import az.arena.icearena.repository.SkateRepository;
 import az.arena.icearena.repository.UserRepository;
+import az.arena.icearena.service.AuditLogService;
 import az.arena.icearena.service.DocumentStorageService;
+import az.arena.icearena.service.EmailService;
 import az.arena.icearena.service.IdentityReviewService;
+import az.arena.icearena.service.RealtimeEventService;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -42,6 +45,9 @@ public class IdentityReviewServiceImpl implements IdentityReviewService {
     private final SessionRepository sessionRepository;
     private final SkateRepository skateRepository;
     private final DocumentStorageService documentStorageService;
+    private final AuditLogService auditLogService;
+    private final EmailService emailService;
+    private final RealtimeEventService realtimeEventService;
 
     @Override
     @Transactional(readOnly = true)
@@ -155,6 +161,17 @@ public class IdentityReviewServiceImpl implements IdentityReviewService {
             }
         }
         reservationRepository.saveAll(group);
+        User owner = group.get(0).getUser();
+        String ownerUsername = owner != null ? owner.getUsername() : "";
+        auditLogService.record(reviewerUsername, "TICKET_APPROVED", "TICKET", ticketCode,
+                "Bilet kassir tərəfindən təsdiqləndi (@" + ownerUsername + ")");
+        if (owner != null && owner.getEmail() != null) {
+            String fullName = ((owner.getFirstName() == null ? "" : owner.getFirstName()) + " "
+                    + (owner.getLastName() == null ? "" : owner.getLastName())).trim();
+            emailService.sendTicketReviewDecision(owner.getEmail(),
+                    fullName.isEmpty() ? ownerUsername : fullName, ticketCode, true, null);
+        }
+        realtimeEventService.publish("TICKET_REVIEWED", ticketCode, ownerUsername);
         return toTicketReviewDto(ticketCode, group);
     }
 
@@ -231,6 +248,17 @@ public class IdentityReviewServiceImpl implements IdentityReviewService {
 
         IdentityVerificationAdminDto dto = toTicketReviewDto(ticketCode, group);
         dto.setRefundedAmount(refunded.compareTo(BigDecimal.ZERO) > 0 ? refunded : null);
+        User owner = group.get(0).getUser();
+        String ownerUsername = owner != null ? owner.getUsername() : "";
+        auditLogService.record(reviewerUsername, "TICKET_REJECTED", "TICKET", ticketCode,
+                "Bilet rədd edildi (@" + ownerUsername + "): " + cleanedReason);
+        if (owner != null && owner.getEmail() != null) {
+            String fullName = ((owner.getFirstName() == null ? "" : owner.getFirstName()) + " "
+                    + (owner.getLastName() == null ? "" : owner.getLastName())).trim();
+            emailService.sendTicketReviewDecision(owner.getEmail(),
+                    fullName.isEmpty() ? ownerUsername : fullName, ticketCode, false, cleanedReason);
+        }
+        realtimeEventService.publish("TICKET_REVIEWED", ticketCode, ownerUsername);
         return dto;
     }
 
@@ -259,6 +287,9 @@ public class IdentityReviewServiceImpl implements IdentityReviewService {
         }
         reservationRepository.saveAll(userReservations);
 
+        auditLogService.record(reviewerUsername, "IDENTITY_APPROVED", "USER", user.getUsername(),
+                "Müştəri şəxsiyyət təsdiqi qəbul edildi (@" + user.getUsername() + ")");
+        realtimeEventService.publish("TICKET_REVIEWED", String.valueOf(userId), user.getUsername());
         return toDto(user);
     }
 

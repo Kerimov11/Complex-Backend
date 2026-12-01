@@ -36,6 +36,8 @@ public class ActiveGuestDto {
     private boolean onIce;
     private LocalDateTime endsAt;
     private long minutesRemaining;
+    private long overdueMinutes;
+    private boolean skateReturned;
     private long minutesUntilSessionEnd;
     private String ticketType;
     private BigDecimal price;

@@ -17,6 +17,7 @@ import az.arena.icearena.repository.RoleRepository;
 import az.arena.icearena.repository.UserRepository;
 import az.arena.icearena.service.AuthService;
 import az.arena.icearena.service.CustomerVerificationService;
+import az.arena.icearena.service.EmailService;
 import az.arena.icearena.service.EmailValidationService;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
@@ -45,6 +46,7 @@ public class AuthServiceImpl implements AuthService {
     private final AuthenticationManager authenticationManager;
     private final CustomerVerificationService customerVerificationService;
     private final EmailValidationService emailValidationService;
+    private final EmailService emailService;
 
     @Override
     @Transactional
@@ -171,6 +173,16 @@ public class AuthServiceImpl implements AuthService {
 
         log.info("Şifrə bərpa kodu yaradıldı: user={}, method={}, target={}, code={}",
                 user.getUsername(), method, masked, code);
+
+        if ("EMAIL".equals(method) && user.getEmail() != null) {
+            String fullName = ((user.getFirstName() == null ? "" : user.getFirstName()) + " "
+                    + (user.getLastName() == null ? "" : user.getLastName())).trim();
+            emailService.sendPasswordResetCode(
+                    user.getEmail(),
+                    fullName.isEmpty() ? user.getUsername() : fullName,
+                    code
+            );
+        }
 
         String message = "EMAIL".equals(method)
                 ? "Şifrəni yeniləmək üçün təsdiq kodu Gmail ünvanınıza (" + masked + ") göndərildi."

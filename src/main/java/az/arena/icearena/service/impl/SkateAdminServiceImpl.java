@@ -7,6 +7,7 @@ import az.arena.icearena.exception.BadRequestException;
 import az.arena.icearena.exception.ResourceNotFoundException;
 import az.arena.icearena.repository.ReservationRepository;
 import az.arena.icearena.repository.SkateRepository;
+import az.arena.icearena.service.AuditLogService;
 import az.arena.icearena.service.ReservationActivationService;
 import az.arena.icearena.service.SkateAdminService;
 import java.util.Comparator;
@@ -22,6 +23,7 @@ public class SkateAdminServiceImpl implements SkateAdminService {
     private final SkateRepository skateRepository;
     private final ReservationRepository reservationRepository;
     private final ReservationActivationService reservationActivationService;
+    private final AuditLogService auditLogService;
 
     @Override
     @Transactional
@@ -49,7 +51,10 @@ public class SkateAdminServiceImpl implements SkateAdminService {
                 .availableQuantity(quantity)
                 .damagedQuantity(0)
                 .build();
-        return toDto(skateRepository.save(skate));
+        Skate saved = skateRepository.save(skate);
+        auditLogService.record(null, "SKATE_CREATED", "SKATE", saved.getDisplaySize(),
+                "Yeni konki ölçüsü əlavə edildi: razmer " + saved.getDisplaySize() + ", say " + quantity);
+        return toDto(saved);
     }
 
     @Override
@@ -88,7 +93,13 @@ public class SkateAdminServiceImpl implements SkateAdminService {
             skate.setDamagedQuantity(Math.max(0, request.getDamagedQuantity()));
         }
 
-        return toDto(skateRepository.save(skate));
+        Skate saved = skateRepository.save(skate);
+        auditLogService.record(null, "SKATE_STOCK_UPDATED", "SKATE", saved.getDisplaySize(),
+                "Konki stoku yeniləndi: razmer " + saved.getDisplaySize()
+                        + ", ümumi=" + saved.getTotalQuantity()
+                        + ", mövcud=" + saved.getAvailableQuantity()
+                        + ", zədəli=" + saved.getDamagedQuantity());
+        return toDto(saved);
     }
 
     @Override
@@ -100,7 +111,10 @@ public class SkateAdminServiceImpl implements SkateAdminService {
         Skate skate = findSkate(id);
         skate.setTotalQuantity(value(skate.getTotalQuantity()) + quantity);
         skate.setAvailableQuantity(value(skate.getAvailableQuantity()) + quantity);
-        return toDto(skateRepository.save(skate));
+        Skate saved = skateRepository.save(skate);
+        auditLogService.record(null, "SKATE_RESTOCKED", "SKATE", saved.getDisplaySize(),
+                "Anbara konki əlavə olundu: razmer " + saved.getDisplaySize() + ", +" + quantity + " cüt");
+        return toDto(saved);
     }
 
     @Override
@@ -122,7 +136,10 @@ public class SkateAdminServiceImpl implements SkateAdminService {
         skate.setAvailableQuantity(available - quantity);
         skate.setTotalQuantity(total - quantity);
         skate.setDamagedQuantity(value(skate.getDamagedQuantity()) + quantity);
-        return toDto(skateRepository.save(skate));
+        Skate saved = skateRepository.save(skate);
+        auditLogService.record(null, "SKATE_DAMAGED_WRITEOFF", "SKATE", saved.getDisplaySize(),
+                "Zədəli konki silindi: razmer " + saved.getDisplaySize() + ", -" + quantity + " cüt");
+        return toDto(saved);
     }
 
     @Override

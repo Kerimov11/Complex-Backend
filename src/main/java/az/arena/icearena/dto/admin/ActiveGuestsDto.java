@@ -13,4 +13,5 @@ import lombok.NoArgsConstructor;
 public class ActiveGuestsDto {
     private List<ActiveGuestDto> activeTickets;
     private List<ActiveGuestDto> onIce;
+    private List<ActiveGuestDto> overdueGuests;
 }

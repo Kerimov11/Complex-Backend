@@ -15,6 +15,8 @@ import az.arena.icearena.repository.PaymentRepository;
 import az.arena.icearena.repository.ReservationRepository;
 import az.arena.icearena.repository.SkateRepository;
 import az.arena.icearena.repository.TicketRepository;
+import az.arena.icearena.service.AuditLogService;
+import az.arena.icearena.service.RealtimeEventService;
 import az.arena.icearena.service.ReservationActivationService;
 import az.arena.icearena.service.VerificationService;
 import java.time.Duration;
@@ -46,6 +48,8 @@ public class VerificationServiceImpl implements VerificationService {
     private final SkateRepository skateRepository;
     private final PaymentRepository paymentRepository;
     private final ReservationActivationService reservationActivationService;
+    private final AuditLogService auditLogService;
+    private final RealtimeEventService realtimeEventService;
 
     @Override
     @Transactional
@@ -96,6 +100,11 @@ public class VerificationServiceImpl implements VerificationService {
                 reservation.setCheckedInBy(username);
                 reservationRepository.save(reservation);
             }
+
+            String ownerUser = reservations.get(0).getUser() != null ? reservations.get(0).getUser().getUsername() : "";
+            auditLogService.record(username, "TURNSTILE_CHECKIN", "TICKET", normalized,
+                    "Turniketdən buza giriş qeydə alındı (@" + ownerUser + ", " + reservations.size() + " nəfər)");
+            realtimeEventService.publish("TURNSTILE_CHECKIN", normalized, ownerUser);
 
             return reservationBuilder(reservations, normalized)
                     .valid(true)
@@ -174,6 +183,11 @@ public class VerificationServiceImpl implements VerificationService {
                 reservation.setCashierVerifiedBy(username);
                 reservationRepository.save(reservation);
             }
+            String ownerUser = reservations.get(0).getUser() != null ? reservations.get(0).getUser().getUsername() : "";
+            auditLogService.record(username, "CASHIER_SCAN", "TICKET", normalized,
+                    "Kassa QR skanı ilə bilet təsdiqləndi (@" + ownerUser + ")");
+            realtimeEventService.publish("CASHIER_SCAN", normalized, ownerUser);
+
             return reservationBuilder(reservations, normalized)
                     .valid(true)
                     .status("VALID")
@@ -376,6 +390,7 @@ public class VerificationServiceImpl implements VerificationService {
         LocalDate today = now.toLocalDate();
         List<ActiveGuestDto> activeTickets = new ArrayList<>();
         List<ActiveGuestDto> onIce = new ArrayList<>();
+        List<ActiveGuestDto> overdueGuests = new ArrayList<>();
 
         List<Reservation> reservations = reservationRepository
                 .findByStatusInAndSessionSessionDateGreaterThanEqualOrderBySessionSessionDateAscSessionStartTimeAscIdAsc(
@@ -396,9 +411,25 @@ public class VerificationServiceImpl implements VerificationService {
             VerificationResultDto result = reservationBuilder(group, entry.getKey()).build();
             boolean checkedIn = group.stream().anyMatch(r -> r.getCheckedInAt() != null);
             boolean cashierVerified = group.stream().anyMatch(r -> r.getCashierVerifiedAt() != null);
+            boolean anyUnreturnedSkate = group.stream()
+                    .anyMatch(r -> r.getSkateReturnedAt() == null
+                            && (Boolean.TRUE.equals(r.getSkateStockDeducted()) || r.getSkateHandedOutAt() != null));
+            boolean allReturned = group.stream().allMatch(r -> r.getSkateReturnedAt() != null);
+
             if (checkedIn) {
                 if (result.isActiveOnIce()) {
-                    onIce.add(toActiveGuest(result, true));
+                    ActiveGuestDto guest = toActiveGuest(result, true);
+                    guest.setSkateReturned(allReturned);
+                    onIce.add(guest);
+                } else if (anyUnreturnedSkate && result.getEndsAt() != null && !result.getEndsAt().isAfter(now)) {
+                    long overdueMins = Math.max(1, Duration.between(result.getEndsAt(), now).toMinutes());
+                    // Yalnız son 12 saat ərzində vaxtı bitib hələ konkini qaytarmayanları gecikən kimi göstəririk
+                    if (overdueMins <= 12 * 60) {
+                        ActiveGuestDto overdue = toActiveGuest(result, false);
+                        overdue.setOverdueMinutes(overdueMins);
+                        overdue.setSkateReturned(false);
+                        overdueGuests.add(overdue);
+                    }
                 }
             } else if (cashierVerified) {
                 Session session = group.get(0).getSession();
@@ -439,10 +470,13 @@ public class VerificationServiceImpl implements VerificationService {
                 .comparing(ActiveGuestDto::getCheckedInAt,
                         Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparingLong(ActiveGuestDto::getMinutesRemaining));
+        overdueGuests.sort(Comparator
+                .comparingLong(ActiveGuestDto::getOverdueMinutes).reversed());
 
         return ActiveGuestsDto.builder()
                 .activeTickets(activeTickets)
                 .onIce(onIce)
+                .overdueGuests(overdueGuests)
                 .build();
     }
 

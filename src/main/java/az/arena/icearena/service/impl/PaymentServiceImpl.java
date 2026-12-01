@@ -15,7 +15,9 @@ import az.arena.icearena.repository.SkateRentalRepository;
 import az.arena.icearena.repository.TicketRepository;
 import az.arena.icearena.repository.UserRepository;
 import az.arena.icearena.service.DiscountService;
+import az.arena.icearena.service.EmailService;
 import az.arena.icearena.service.PaymentService;
+import az.arena.icearena.service.RealtimeEventService;
 import az.arena.icearena.service.ReservationService;
 import az.arena.icearena.service.CustomerVerificationService;
 import java.math.BigDecimal;
@@ -41,6 +43,8 @@ public class PaymentServiceImpl implements PaymentService {
     private final ReservationService reservationService;
     private final DiscountService discountService;
     private final CustomerVerificationService customerVerificationService;
+    private final EmailService emailService;
+    private final RealtimeEventService realtimeEventService;
 
     @Override
     @Transactional
@@ -278,6 +282,23 @@ public class PaymentServiceImpl implements PaymentService {
         }
         if (status == PaymentStatus.SUCCESS) {
             reservationService.confirmReservations(ids);
+            User u = payment.getUser();
+            if (u != null && u.getEmail() != null) {
+                String fullName = ((u.getFirstName() == null ? "" : u.getFirstName()) + " "
+                        + (u.getLastName() == null ? "" : u.getLastName())).trim();
+                String code = payment.getReference() != null && !payment.getReference().isBlank()
+                        ? payment.getReference()
+                        : payment.getTransactionId();
+                emailService.sendTicketPurchaseConfirmation(
+                        u.getEmail(),
+                        fullName.isEmpty() ? u.getUsername() : fullName,
+                        code,
+                        "Sərbəst giriş / Aktiv seans",
+                        ids.size(),
+                        (payment.getAmount() == null ? "0.00" : payment.getAmount().toPlainString()) + " AZN"
+                );
+                realtimeEventService.publish("TICKET_PURCHASED", code, u.getUsername());
+            }
         } else if (status == PaymentStatus.FAILED) {
             reservationService.cancelReservations(ids);
         }

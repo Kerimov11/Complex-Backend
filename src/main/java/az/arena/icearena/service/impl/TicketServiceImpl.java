@@ -19,6 +19,7 @@ import az.arena.icearena.repository.SkateRepository;
 import az.arena.icearena.repository.TicketRepository;
 import az.arena.icearena.repository.UserRepository;
 import az.arena.icearena.service.PaymentService;
+import az.arena.icearena.service.RealtimeEventService;
 import az.arena.icearena.service.ReservationActivationService;
 import az.arena.icearena.service.TicketService;
 import az.arena.icearena.service.CustomerVerificationService;
@@ -53,6 +54,7 @@ public class TicketServiceImpl implements TicketService {
     private final TicketMapper ticketMapper;
     private final PaymentService paymentService;
     private final CustomerVerificationService customerVerificationService;
+    private final RealtimeEventService realtimeEventService;
 
     private static final BigDecimal BIG_TICKET_PRICE = new BigDecimal("25.00");
     private static final BigDecimal CHILD_TICKET_PRICE = new BigDecimal("15.00");
@@ -236,6 +238,8 @@ public class TicketServiceImpl implements TicketService {
             }
         }
 
+        String ownerUsername = first.getUser() != null ? first.getUser().getUsername() : "";
+        realtimeEventService.publish("SKATE_RETURNED", normalized, ownerUsername);
         return reservationGroupToDto(normalized, reservations);
     }
 

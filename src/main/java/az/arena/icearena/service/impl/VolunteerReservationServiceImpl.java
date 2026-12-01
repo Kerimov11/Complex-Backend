@@ -8,6 +8,7 @@ import az.arena.icearena.entity.User;
 import az.arena.icearena.exception.BadRequestException;
 import az.arena.icearena.exception.ResourceNotFoundException;
 import az.arena.icearena.repository.ReservationRepository;
+import az.arena.icearena.service.RealtimeEventService;
 import az.arena.icearena.service.ReservationActivationService;
 import az.arena.icearena.service.VolunteerReservationService;
 import java.time.Duration;
@@ -32,6 +33,7 @@ public class VolunteerReservationServiceImpl implements VolunteerReservationServ
 
     private final ReservationRepository reservationRepository;
     private final ReservationActivationService reservationActivationService;
+    private final RealtimeEventService realtimeEventService;
 
     @Override
     @Transactional
@@ -81,6 +83,8 @@ public class VolunteerReservationServiceImpl implements VolunteerReservationServ
             reservation.setSkateReservedAt(LocalDateTime.now());
             reservation.setSkateReservedBy(username);
             reservationRepository.save(reservation);
+            String owner = reservation.getUser() != null ? reservation.getUser().getUsername() : "";
+            realtimeEventService.publish("SKATE_READY", reservation.getVoucherCode(), owner);
         }
         return toDto(reservation);
     }
@@ -110,6 +114,8 @@ public class VolunteerReservationServiceImpl implements VolunteerReservationServ
         // Təhvil verildikdən sonra taymer dayanır, stok istifadədə qalır.
         reservation.setTimerExpiresAt(null);
         reservationRepository.save(reservation);
+        String owner = reservation.getUser() != null ? reservation.getUser().getUsername() : "";
+        realtimeEventService.publish("SKATE_HANDED_OUT", reservation.getVoucherCode(), owner);
         return toDto(reservation);
     }
 
