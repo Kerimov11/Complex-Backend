@@ -36,4 +36,13 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
     List<Ticket> findByPurchaseDateBetween(LocalDateTime start, LocalDateTime end);
 
     long countByIsUsedTrue();
+
+    boolean existsBySessionId(Long sessionId);
+
+    /** "Aktiv biletlər" üçün: turniketdən keçmiş və ya kassada təsdiqlənmiş kassa biletləri. */
+    List<Ticket> findByIsUsedTrueOrCashierVerifiedAtIsNotNull();
+
+    List<Ticket> findByCheckedInAtAfter(LocalDateTime since);
+
+    long countByUserId(Long userId);
 }

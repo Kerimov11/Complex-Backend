@@ -30,7 +30,11 @@ public class VerificationController {
         return ResponseEntity.ok(verificationService.verify(request.getCode(), principal.getName()));
     }
 
-    @GetMapping("/lookup")
+    /**
+     * Kassada ilk skan bileti "kassada təsdiqlənib" edir, yəni vəziyyəti dəyişir. Ona görə POST-dur
+     * (GET brauzer/proksi tərəfindən təkrar və ya əvvəlcədən çağırıla bilərdi).
+     */
+    @PostMapping("/lookup")
     public ResponseEntity<VerificationResultDto> lookup(@RequestParam String code,
                                                         Principal principal) {
         String username = principal == null ? null : principal.getName();

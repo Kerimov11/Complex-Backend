@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Period;
 import java.util.Map;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @PreAuthorize("isAuthenticated()")
 public class CustomerProfileController {
+
+    private static final int MAX_AGE = 120;
 
     private final UserRepository userRepository;
     private final CustomerVerificationService customerVerificationService;
@@ -52,20 +55,47 @@ public class CustomerProfileController {
             Principal principal) {
         User user = findUser(principal.getName());
 
-        String nextEmail = request.getEmail().trim();
+        // Qeydiyyatdakı kimi e-poçt kiçik hərflə saxlanılır və böyük-kiçik hərfə baxmadan unikal olmalıdır.
+        String nextEmail = request.getEmail().trim().toLowerCase(java.util.Locale.ROOT);
         if (!nextEmail.equalsIgnoreCase(user.getEmail())) {
             emailValidationService.validate(nextEmail);
-            if (userRepository.existsByEmail(nextEmail)) {
+            boolean takenByAnother = userRepository.findFirstByEmailIgnoreCase(nextEmail)
+                    .filter(other -> !other.getId().equals(user.getId()))
+                    .isPresent();
+            if (takenByAnother) {
                 throw new BadRequestException("Bu e-poçt ünvanı artıq başqa hesabda istifadə olunur.");
             }
         }
 
-        if (request.getDateOfBirth() != null) {
-            if (request.getDateOfBirth().isAfter(LocalDate.now())) {
-                throw new BadRequestException("Doğum tarixi gələcək tarix ola bilməz.");
+        String nextPhone = request.getPhoneNumber() == null ? null : request.getPhoneNumber().trim();
+        if (nextPhone != null && !nextPhone.isEmpty()) {
+            String digits = nextPhone.replaceAll("[^0-9]", "");
+            if (digits.length() < 9) {
+                throw new BadRequestException("Telefon nömrəsini düzgün daxil edin.");
             }
-            user.setDateOfBirth(request.getDateOfBirth());
-            if (user.getAgeVerifiedAt() == null) {
+            if (userRepository.existsByPhoneTail(digits.substring(digits.length() - 9), user.getId())) {
+                throw new BadRequestException("Bu telefon nömrəsi artıq başqa hesabda istifadə olunur.");
+            }
+        }
+
+        if (request.getDateOfBirth() != null) {
+            LocalDate requestedDob = request.getDateOfBirth();
+            LocalDate currentDob = user.getDateOfBirth();
+            if (currentDob != null) {
+                // Yaş təsdiqi bir dəfə qeyd olunur (bax: CustomerVerificationService.saveAge);
+                // profil vasitəsilə dəyişdirilməsi 18+ qaydasını dolanmağa imkan verərdi.
+                if (!currentDob.equals(requestedDob)) {
+                    throw new BadRequestException(
+                            "Doğum tarixi artıq qeyd edilib və dəyişdirilə bilməz.");
+                }
+            } else {
+                if (requestedDob.isAfter(LocalDate.now())) {
+                    throw new BadRequestException("Doğum tarixi gələcək tarix ola bilməz.");
+                }
+                if (Period.between(requestedDob, LocalDate.now()).getYears() > MAX_AGE) {
+                    throw new BadRequestException("Doğum tarixi düzgün deyil.");
+                }
+                user.setDateOfBirth(requestedDob);
                 user.setAgeVerifiedAt(LocalDateTime.now());
             }
         }

@@ -51,8 +51,6 @@ public class DocumentStorageService {
             throw new BadRequestException("Şəkil formatı düzgün deyil (base64 tələb olunur).");
         }
 
-        String header = cleaned.substring("data:image/".length(), base64Index).toLowerCase(Locale.ROOT);
-        String ext = resolveExtension(header);
         String base64Payload = cleaned.substring(base64Index + ";base64,".length()).trim();
 
         // Base64 uzunluğuna görə ilkin sürətli limit yoxlaması (~2.8 MB base64 > 2 MB binary)
@@ -72,6 +70,12 @@ public class DocumentStorageService {
         }
         if (bytes.length > MAX_IMAGE_BYTES) {
             throw new BadRequestException("Yüklənən şəkil 2 MB limitini aşır (maksimum 2 MB).");
+        }
+        // Fayl tipi müştərinin göndərdiyi "data:image/..." başlığına yox, faylın real məzmununa görə təyin olunur:
+        // şəkil olmayan məzmun (skript, arxiv və s.) diskə yazılmır.
+        String ext = detectImageExtension(bytes);
+        if (ext == null) {
+            throw new BadRequestException("Yalnız JPEG, PNG və ya WebP formatlı şəkillər qəbul olunur.");
         }
 
         String safePrefix = (categoryPrefix == null || categoryPrefix.isBlank())
@@ -148,14 +152,23 @@ public class DocumentStorageService {
         return "*".repeat(trimmed.length() - 3) + trimmed.substring(trimmed.length() - 3);
     }
 
-    private String resolveExtension(String header) {
-        if (header.contains("png")) {
+    /** JPEG / PNG / WebP imza baytlarına görə uzantı; tanınmayan məzmun üçün null. */
+    static String detectImageExtension(byte[] bytes) {
+        if (bytes.length >= 3
+                && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF) {
+            return "jpg";
+        }
+        if (bytes.length >= 8
+                && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
+                && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A) {
             return "png";
         }
-        if (header.contains("webp")) {
+        if (bytes.length >= 12
+                && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
             return "webp";
         }
-        return "jpg";
+        return null;
     }
 
     private String resolveMimeType(String fileName) {

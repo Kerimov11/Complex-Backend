@@ -15,6 +15,8 @@ import org.springframework.data.repository.query.Param;
 public interface ReservationRepository extends JpaRepository<Reservation, Long> {
     List<Reservation> findByUserId(Long userId);
 
+    long countByUserId(Long userId);
+
     List<Reservation> findByVoucherCodeIgnoreCase(String voucherCode);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -23,6 +25,22 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
             @Param("voucherCode") String voucherCode);
 
     List<Reservation> findByCheckedInAtIsNotNull();
+
+    long countByCheckedInAtIsNotNull();
+
+    List<Reservation> findByStatusOrReviewStatus(Reservation.Status status, String reviewStatus);
+
+    List<Reservation> findByStatusAndSkateHandedOutAtIsNull(Reservation.Status status);
+
+    long countByCheckedInAtBetween(LocalDateTime start, LocalDateTime end);
+
+    List<Reservation> findByCheckedInAtAfter(LocalDateTime since);
+
+    long countByUserIdAndStatus(Long userId, Reservation.Status status);
+
+    List<Reservation> findByStatusAndCreatedAtBefore(Reservation.Status status, LocalDateTime cutoff);
+
+    boolean existsBySessionId(Long sessionId);
 
     List<Reservation> findByCreatedAtBetween(LocalDateTime start, LocalDateTime end);
 

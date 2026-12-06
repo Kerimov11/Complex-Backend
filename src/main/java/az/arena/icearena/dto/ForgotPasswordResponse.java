@@ -5,6 +5,10 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/**
+ * Şifrə bərpası sorğusunun cavabı. Hesabın mövcud olub-olmadığını və ya bərpa kodunu
+ * aşkar etməməlidir — kod yalnız e-poçtla göndərilir.
+ */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -12,7 +16,4 @@ import lombok.NoArgsConstructor;
 public class ForgotPasswordResponse {
     private String message;
     private String method;
-    private String maskedTarget;
-    private String username;
-    private String demoResetCode;
 }

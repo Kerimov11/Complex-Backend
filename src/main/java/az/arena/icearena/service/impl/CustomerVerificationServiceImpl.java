@@ -139,6 +139,13 @@ public class CustomerVerificationServiceImpl implements CustomerVerificationServ
         if (reservations.isEmpty()) {
             throw new ResourceNotFoundException("Bilet tapılmadı.");
         }
+        // Şəkillər diskə yazılmazdan ƏVVƏL sahiblik yoxlanır: başqasının (və ya mövcud olmayan) biletinə
+        // görə fayl yükləməklə disk doldurmaq mümkün olmasın.
+        boolean ownsAny = reservations.stream().anyMatch(r -> r.getUser() != null
+                && r.getUser().getId().equals(user.getId()));
+        if (!ownsAny) {
+            throw new ResourceNotFoundException("Bilet tapılmadı.");
+        }
 
         List<TicketPhotosRequest.ParticipantPhoto> items =
                 request.getParticipants() == null ? List.of() : request.getParticipants();

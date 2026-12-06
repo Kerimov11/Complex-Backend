@@ -23,7 +23,11 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 
 @Entity
-@Table(name = "payments")
+@Table(name = "payments", indexes = {
+        @jakarta.persistence.Index(name = "idx_payment_status", columnList = "status"),
+        @jakarta.persistence.Index(name = "idx_payment_date", columnList = "payment_date"),
+        @jakarta.persistence.Index(name = "idx_payment_user", columnList = "user_id")
+})
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

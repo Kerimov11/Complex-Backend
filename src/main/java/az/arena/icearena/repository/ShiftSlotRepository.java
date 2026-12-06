@@ -17,6 +17,9 @@ public interface ShiftSlotRepository extends JpaRepository<ShiftSlot, Long> {
 
     Optional<ShiftSlot> findByIdAndActiveTrue(Long id);
 
+    @org.springframework.data.jpa.repository.Query("select max(s.shiftDate) from ShiftSlot s")
+    Optional<LocalDate> findLatestShiftDate();
+
     boolean existsByShiftDateAndStartTimeAndEndTime(LocalDate shiftDate,
                                                     LocalTime startTime,
                                                     LocalTime endTime);

@@ -59,7 +59,7 @@ class CustomerVerificationServiceTest {
                 user.getUsername(),
                 "AA 1234567",
                 "5ABC123",
-                "data:image/jpeg;base64," + "A".repeat(120),
+                "data:image/jpeg;base64,/9j/" + "A".repeat(120),
                 true);
         assertTrue(identityResult.getIdentityConfirmed());
         assertEquals("4567", identityResult.getIdentityDocumentLast4());
@@ -98,7 +98,7 @@ class CustomerVerificationServiceTest {
                         user.getUsername(),
                         "AA1234567",
                         "5ABC123",
-                        "data:image/jpeg;base64," + "A".repeat(120),
+                        "data:image/jpeg;base64,/9j/" + "A".repeat(120),
                         true));
     }
 

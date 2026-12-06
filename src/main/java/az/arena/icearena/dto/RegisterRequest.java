@@ -17,29 +17,29 @@ import lombok.NoArgsConstructor;
 @Builder
 public class RegisterRequest {
 
-    @NotBlank(message = "Username is required")
-    @Size(min = 3, max = 50, message = "Username must be between 3 and 50 characters")
+    @NotBlank(message = "İstifadəçi adı tələb olunur")
+    @Size(min = 3, max = 50, message = "İstifadəçi adı 3 ilə 50 simvol arasında olmalıdır")
     private String username;
 
-    @NotBlank(message = "Email is required")
-    @Email(message = "Email should be valid")
-    @Size(max = 100, message = "Email must not exceed 100 characters")
+    @NotBlank(message = "E-poçt ünvanı tələb olunur")
+    @Email(message = "E-poçt ünvanı düzgün formatda deyil")
+    @Size(max = 100, message = "E-poçt ünvanı maksimum 100 simvol ola bilər")
     private String email;
 
-    @NotBlank(message = "Password is required")
-    @Size(min = 6, message = "Password must be at least 6 characters")
+    @NotBlank(message = "Şifrə tələb olunur")
+    @Size(min = 6, message = "Şifrə ən azı 6 simvoldan ibarət olmalıdır")
     private String password;
 
-    @NotBlank(message = "First name is required")
-    @Size(max = 50, message = "First name must not exceed 50 characters")
+    @NotBlank(message = "Ad tələb olunur")
+    @Size(max = 50, message = "Ad maksimum 50 simvol ola bilər")
     private String firstName;
 
-    @NotBlank(message = "Last name is required")
-    @Size(max = 50, message = "Last name must not exceed 50 characters")
+    @NotBlank(message = "Soyad tələb olunur")
+    @Size(max = 50, message = "Soyad maksimum 50 simvol ola bilər")
     private String lastName;
 
     @NotBlank(message = "Telefon nömrəsi tələb olunur")
-    @Size(max = 20, message = "Phone number must not exceed 20 characters")
+    @Size(max = 20, message = "Telefon nömrəsi maksimum 20 simvol ola bilər")
     private String phoneNumber;
 
     @NotNull(message = "Doğum tarixi tələb olunur")

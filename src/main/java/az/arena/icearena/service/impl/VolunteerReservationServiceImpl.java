@@ -39,7 +39,8 @@ public class VolunteerReservationServiceImpl implements VolunteerReservationServ
     @Transactional
     public List<VolunteerReservationDto> listActiveReservations() {
         reservationActivationService.expireStaleReservations();
-        return reservationRepository.findAll().stream()
+        return reservationRepository
+                .findByStatusAndSkateHandedOutAtIsNull(Reservation.Status.CONFIRMED).stream()
                 .filter(this::isVisibleForVolunteer)
                 .sorted(Comparator.comparing(Reservation::getId).reversed())
                 .map(this::toDto)

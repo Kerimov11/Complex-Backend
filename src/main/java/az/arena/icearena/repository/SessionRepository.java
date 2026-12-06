@@ -18,6 +18,9 @@ public interface SessionRepository extends JpaRepository<Session, Long> {
 
     List<Session> findBySessionDateBetween(LocalDate startDate, LocalDate endDate);
 
+    @Query("select max(s.sessionDate) from Session s")
+    Optional<LocalDate> findLatestSessionDate();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from Session s where s.id = :id")
     Optional<Session> findByIdForUpdate(@Param("id") Long id);

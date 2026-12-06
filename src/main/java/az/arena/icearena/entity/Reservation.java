@@ -6,7 +6,13 @@ import lombok.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "reservations")
+@Table(name = "reservations", indexes = {
+        @jakarta.persistence.Index(name = "idx_reservation_user", columnList = "user_id"),
+        @jakarta.persistence.Index(name = "idx_reservation_session", columnList = "session_id"),
+        @jakarta.persistence.Index(name = "idx_reservation_status", columnList = "status"),
+        @jakarta.persistence.Index(name = "idx_reservation_voucher", columnList = "voucher_code"),
+        @jakarta.persistence.Index(name = "idx_reservation_checkedin", columnList = "checked_in_at")
+})
 @Getter
 @Setter
 @NoArgsConstructor

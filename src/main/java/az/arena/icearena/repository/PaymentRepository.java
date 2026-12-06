@@ -17,6 +17,22 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     List<Payment> findByStatus(PaymentStatus status);
 
+    long countByStatus(PaymentStatus status);
+
+    /** reservationIds sütunu "12,13,14" formatındadır; tam id uyğunluğu (12 üçün 112 uyğun gəlmir). */
+    @org.springframework.data.jpa.repository.Query(
+            "select p from Payment p where p.reservationIds is not null "
+                    + "and concat(',', replace(p.reservationIds, ' ', ''), ',') like concat('%,', :reservationId, ',%')")
+    List<Payment> findByReservationId(
+            @org.springframework.data.repository.query.Param("reservationId") String reservationId);
+
+    List<Payment> findByStatusAndPaymentDateBefore(PaymentStatus status, java.time.LocalDateTime cutoff);
+
+    @org.springframework.data.jpa.repository.Query(
+            "select coalesce(sum(p.amount), 0) from Payment p where p.status = :status")
+    java.math.BigDecimal sumAmountByStatus(
+            @org.springframework.data.repository.query.Param("status") PaymentStatus status);
+
     List<Payment> findByPaymentDateBetween(LocalDateTime start, LocalDateTime end);
 
     List<Payment> findByChannelAndPaymentDateBetween(PaymentChannel channel,

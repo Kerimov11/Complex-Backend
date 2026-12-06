@@ -19,6 +19,8 @@ import az.arena.icearena.service.AuthService;
 import az.arena.icearena.service.CustomerVerificationService;
 import az.arena.icearena.service.EmailService;
 import az.arena.icearena.service.EmailValidationService;
+import az.arena.icearena.service.LoginAttemptService;
+import org.springframework.security.core.AuthenticationException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.HashSet;
@@ -26,6 +28,7 @@ import java.util.Locale;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -38,6 +41,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthServiceImpl implements AuthService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int RESET_CODE_TTL_MINUTES = 10;
+    private static final int RESET_MAX_ATTEMPTS = 5;
+    private static final int RESET_RESEND_COOLDOWN_SECONDS = 60;
+
+    /** Lokal inkişaf: SMTP olmadıqda bərpa kodunu log-a yazır. Production-da false qalmalıdır. */
+    @Value("${app.auth.log-reset-code:false}")
+    private boolean logResetCode;
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -47,6 +57,7 @@ public class AuthServiceImpl implements AuthService {
     private final CustomerVerificationService customerVerificationService;
     private final EmailValidationService emailValidationService;
     private final EmailService emailService;
+    private final LoginAttemptService loginAttemptService;
 
     @Override
     @Transactional
@@ -68,10 +79,8 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("Telefon nömrəsini düzgün daxil edin.");
         }
         boolean phoneUsed = userRepository.existsByPhoneNumber(request.getPhoneNumber().trim())
-                || userRepository.findByPhoneNumberIsNotNull().stream()
-                .map(User::getPhoneNumber)
-                .map(this::normalizePhoneDigits)
-                .anyMatch(existing -> !existing.isEmpty() && existing.equals(normalizedPhoneDigits));
+                || userRepository.existsByPhoneTail(
+                normalizedPhoneDigits.substring(normalizedPhoneDigits.length() - 9), -1L);
         if (phoneUsed) {
             throw new BadRequestException("Bu telefon nömrəsi ilə artıq hesab mövcuddur.");
         }
@@ -126,12 +135,19 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public AuthenticationResponse authenticate(AuthenticationRequest request) {
-        authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        request.getUsername(),
-                        request.getPassword()
-                )
-        );
+        loginAttemptService.assertNotLocked(request.getUsername());
+        try {
+            authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(
+                            request.getUsername(),
+                            request.getPassword()
+                    )
+            );
+        } catch (AuthenticationException ex) {
+            loginAttemptService.recordFailure(request.getUsername());
+            throw ex;
+        }
+        loginAttemptService.recordSuccess(request.getUsername());
         User user = userRepository.findByUsername(request.getUsername())
                 .orElseThrow(() -> new BadRequestException("User not found"));
 
@@ -149,58 +165,64 @@ public class AuthServiceImpl implements AuthService {
         return response(user, jwtToken, "Authentication successful");
     }
 
+    /**
+     * Bərpa kodu yalnız e-poçtla göndərilir və cavabda qaytarılmır. Hesabın mövcud olub-olmadığı
+     * da aşkar edilmir: tapılmadıqda belə eyni ümumi cavab verilir.
+     */
     @Override
     @Transactional
     public ForgotPasswordResponse requestPasswordReset(ForgotPasswordRequest request) {
-        String method = normalizeMethod(request.getMethod());
+        requireEmailMethod(request.getMethod());
         String identifier = request.getIdentifier() == null ? "" : request.getIdentifier().trim();
         if (identifier.isEmpty()) {
-            throw new BadRequestException(
-                    "EMAIL".equals(method)
-                            ? "Zəhmət olmasa Gmail (e-poçt) ünvanınızı daxil edin."
-                            : "Zəhmət olmasa telefon nömrənizi daxil edin.");
+            throw new BadRequestException("Zəhmət olmasa e-poçt ünvanınızı daxil edin.");
         }
 
-        User user = findUserForReset(method, identifier);
+        ForgotPasswordResponse generic = ForgotPasswordResponse.builder()
+                .message("Bu e-poçt ünvanı ilə hesab mövcuddursa, təsdiq kodu ünvana göndərildi. "
+                        + "Kod " + RESET_CODE_TTL_MINUTES + " dəqiqə etibarlıdır.")
+                .method("EMAIL")
+                .build();
+
+        User user = userRepository.findFirstByEmailIgnoreCase(identifier).orElse(null);
+        if (user == null) {
+            return generic;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        // Eyni hesaba qısa müddətdə təkrar kod göndərilməsinin (e-poçt spamının) qarşısını alır.
+        if (user.getPasswordResetExpiresAt() != null
+                && user.getPasswordResetExpiresAt().isAfter(
+                now.plusMinutes(RESET_CODE_TTL_MINUTES).minusSeconds(RESET_RESEND_COOLDOWN_SECONDS))) {
+            return generic;
+        }
+
         String code = String.format("%06d", 100000 + RANDOM.nextInt(900000));
-        user.setPasswordResetCode(code);
-        user.setPasswordResetExpiresAt(LocalDateTime.now().plusMinutes(10));
+        user.setPasswordResetCode(passwordEncoder.encode(code));
+        user.setPasswordResetExpiresAt(now.plusMinutes(RESET_CODE_TTL_MINUTES));
+        user.setPasswordResetAttempts(0);
         userRepository.saveAndFlush(user);
 
-        String masked = "EMAIL".equals(method)
-                ? maskEmail(user.getEmail())
-                : maskPhone(user.getPhoneNumber());
-
-        log.info("Şifrə bərpa kodu yaradıldı: user={}, method={}, target={}, code={}",
-                user.getUsername(), method, masked, code);
-
-        if ("EMAIL".equals(method) && user.getEmail() != null) {
-            String fullName = ((user.getFirstName() == null ? "" : user.getFirstName()) + " "
-                    + (user.getLastName() == null ? "" : user.getLastName())).trim();
-            emailService.sendPasswordResetCode(
-                    user.getEmail(),
-                    fullName.isEmpty() ? user.getUsername() : fullName,
-                    code
-            );
+        log.info("Şifrə bərpa kodu yaradıldı: user={}", user.getUsername());
+        if (logResetCode && !emailService.isSmtpConfigured()) {
+            // Yalnız lokal inkişaf üçün (app.auth.log-reset-code=true). Production-da heç vaxt aktiv olmamalıdır.
+            log.warn("[DEV] Şifrə bərpa kodu: user={}, code={}", user.getUsername(), code);
         }
 
-        String message = "EMAIL".equals(method)
-                ? "Şifrəni yeniləmək üçün təsdiq kodu Gmail ünvanınıza (" + masked + ") göndərildi."
-                : "Şifrəni yeniləmək üçün təsdiq kodu telefon nömrənizə (" + masked + ") SMS olaraq göndərildi.";
-
-        return ForgotPasswordResponse.builder()
-                .message(message)
-                .method(method)
-                .maskedTarget(masked)
-                .username(user.getUsername())
-                .demoResetCode(code)
-                .build();
+        String fullName = ((user.getFirstName() == null ? "" : user.getFirstName()) + " "
+                + (user.getLastName() == null ? "" : user.getLastName())).trim();
+        emailService.sendPasswordResetCode(
+                user.getEmail(),
+                fullName.isEmpty() ? user.getUsername() : fullName,
+                code
+        );
+        return generic;
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = BadRequestException.class)
     public AuthenticationResponse resetPassword(ResetPasswordRequest request) {
-        String method = normalizeMethod(request.getMethod());
+        requireEmailMethod(request.getMethod());
         String identifier = request.getIdentifier() == null ? "" : request.getIdentifier().trim();
         String code = request.getCode() == null ? "" : request.getCode().trim();
         String newPassword = request.getNewPassword() == null ? "" : request.getNewPassword();
@@ -209,18 +231,34 @@ public class AuthServiceImpl implements AuthService {
             throw new BadRequestException("Yeni şifrə ən azı 6 simvoldan ibarət olmalıdır.");
         }
 
-        User user = findUserForReset(method, identifier);
-        if (user.getPasswordResetCode() == null || !user.getPasswordResetCode().equals(code)) {
-            throw new BadRequestException("Daxil edilən təsdiq kodu yanlışdır.");
-        }
-        if (user.getPasswordResetExpiresAt() == null
+        // Bütün uğursuzluq hallarında eyni mesaj: hesabın mövcudluğu və kodun nə vaxt bitdiyi bilinməsin.
+        User user = userRepository.findFirstByEmailIgnoreCase(identifier)
+                .orElseThrow(AuthServiceImpl::invalidResetCode);
+        if (user.getPasswordResetCode() == null
+                || user.getPasswordResetExpiresAt() == null
                 || user.getPasswordResetExpiresAt().isBefore(LocalDateTime.now())) {
-            throw new BadRequestException("Təsdiq kodunun vaxtı bitib. Zəhmət olmasa yenidən kod göndərin.");
+            throw invalidResetCode();
+        }
+
+        int attempts = user.getPasswordResetAttempts() == null ? 0 : user.getPasswordResetAttempts();
+        if (attempts >= RESET_MAX_ATTEMPTS) {
+            clearResetCode(user);
+            userRepository.saveAndFlush(user);
+            throw invalidResetCode();
+        }
+        if (!passwordEncoder.matches(code, user.getPasswordResetCode())) {
+            attempts++;
+            if (attempts >= RESET_MAX_ATTEMPTS) {
+                clearResetCode(user);
+            } else {
+                user.setPasswordResetAttempts(attempts);
+            }
+            userRepository.saveAndFlush(user);
+            throw invalidResetCode();
         }
 
         user.setPassword(passwordEncoder.encode(newPassword));
-        user.setPasswordResetCode(null);
-        user.setPasswordResetExpiresAt(null);
+        clearResetCode(user);
         userRepository.saveAndFlush(user);
 
         org.springframework.security.core.userdetails.User userDetails =
@@ -237,66 +275,23 @@ public class AuthServiceImpl implements AuthService {
         return response(user, jwtToken, "Şifrəniz uğurla yeniləndi.");
     }
 
-    private String normalizeMethod(String method) {
+    /** SMS göndərişi hələ qurulmayıb; bərpa kodu yalnız e-poçtla göndərilə bilər. */
+    private void requireEmailMethod(String method) {
         if (method != null && "PHONE".equalsIgnoreCase(method.trim())) {
-            return "PHONE";
+            throw new BadRequestException(
+                    "SMS ilə bərpa hazırda mövcud deyil. Zəhmət olmasa e-poçt ilə bərpa edin.");
         }
-        return "EMAIL";
     }
 
-    private User findUserForReset(String method, String identifier) {
-        if ("PHONE".equals(method)) {
-            String targetDigits = digitsOnly(identifier);
-            if (targetDigits.length() < 7) {
-                throw new BadRequestException("Telefon nömrəsini düzgün daxil edin.");
-            }
-            String targetTail = targetDigits.length() > 9
-                    ? targetDigits.substring(targetDigits.length() - 9)
-                    : targetDigits;
-            return userRepository.findAll().stream()
-                    .filter(u -> {
-                        String uDigits = digitsOnly(u.getPhoneNumber());
-                        if (uDigits.isEmpty()) return false;
-                        String uTail = uDigits.length() > 9
-                                ? uDigits.substring(uDigits.length() - 9)
-                                : uDigits;
-                        return uDigits.equals(targetDigits) || uTail.equals(targetTail);
-                    })
-                    .findFirst()
-                    .orElseThrow(() -> new BadRequestException(
-                            "Bu telefon nömrəsinə uyğun hesab tapılmadı."));
-        }
-
-        String needle = identifier.toLowerCase(Locale.ROOT);
-        return userRepository.findAll().stream()
-                .filter(u -> u.getEmail() != null
-                        && u.getEmail().trim().toLowerCase(Locale.ROOT).equals(needle))
-                .findFirst()
-                .orElseThrow(() -> new BadRequestException(
-                        "Bu Gmail (e-poçt) ünvanına uyğun hesab tapılmadı."));
+    private static BadRequestException invalidResetCode() {
+        return new BadRequestException(
+                "Təsdiq kodu yanlışdır və ya vaxtı bitib. Zəhmət olmasa yenidən kod göndərin.");
     }
 
-    private String digitsOnly(String value) {
-        if (value == null) return "";
-        return value.replaceAll("[^0-9]", "");
-    }
-
-    private String maskEmail(String email) {
-        if (email == null || !email.contains("@")) return "***";
-        int at = email.indexOf('@');
-        String local = email.substring(0, at);
-        String domain = email.substring(at);
-        if (local.length() <= 2) {
-            return local.charAt(0) + "***" + domain;
-        }
-        return local.substring(0, 2) + "***" + domain;
-    }
-
-    private String maskPhone(String phone) {
-        if (phone == null || phone.length() < 4) return "***";
-        String trimmed = phone.trim();
-        if (trimmed.length() <= 6) return "***" + trimmed.substring(trimmed.length() - 2);
-        return trimmed.substring(0, 4) + " *** ** " + trimmed.substring(trimmed.length() - 2);
+    private void clearResetCode(User user) {
+        user.setPasswordResetCode(null);
+        user.setPasswordResetExpiresAt(null);
+        user.setPasswordResetAttempts(null);
     }
 
     private AuthenticationResponse response(User user, String jwtToken, String message) {
@@ -329,7 +324,7 @@ public class AuthServiceImpl implements AuthService {
         if (target == null) {
             return false;
         }
-        return userRepository.findAll().stream()
+        return userRepository.findGmailUsers().stream()
                 .map(User::getEmail)
                 .map(this::canonicalizeGmail)
                 .anyMatch(target::equals);

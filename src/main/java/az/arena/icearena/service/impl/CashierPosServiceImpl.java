@@ -125,6 +125,9 @@ public class CashierPosServiceImpl implements CashierPosService {
         }
 
         int duration = request.getDurationMinutes() == null ? 60 : request.getDurationMinutes();
+        if (duration != 30 && duration != 60) {
+            throw new BadRequestException("Bilet müddəti yalnız 30 və ya 60 dəqiqə ola bilər.");
+        }
         LocalTime entry = resolveEntryTime(session, now);
 
         DiscountBreakdownDto pricing = discountService.calculate(DiscountRequest.builder()

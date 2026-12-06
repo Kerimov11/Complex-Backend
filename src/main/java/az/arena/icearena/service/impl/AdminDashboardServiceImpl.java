@@ -52,12 +52,12 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
         LocalDate date = targetDate != null ? targetDate : LocalDate.now();
         LocalDateTime dayStart = date.atStartOfDay();
         LocalDateTime dayEnd = date.atTime(LocalTime.MAX);
-        List<Payment> payments = paymentRepository.findAll();
+        // Bütün ödənişləri yükləmək əvəzinə yalnız lazım olan pəncərə (seçilmiş gün + 7 günlük trend) oxunur;
+        // ümumi say və gəlir isə bazada hesablanır.
+        List<Payment> payments = paymentRepository.findByPaymentDateBetween(
+                date.minusDays(6).atStartOfDay(), dayEnd);
         List<Payment> todayPayments = payments.stream()
                 .filter(payment -> within(payment, dayStart, dayEnd))
-                .toList();
-        List<Payment> successful = payments.stream()
-                .filter(payment -> payment.getStatus() == PaymentStatus.SUCCESS)
                 .toList();
         List<Payment> todaySuccessful = todayPayments.stream()
                 .filter(payment -> payment.getStatus() == PaymentStatus.SUCCESS)
@@ -88,23 +88,22 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
                         value(session.getMaxTicketLimit()) - value(session.getAvailableTickets())))
                 .sum();
 
-        long checkedInOnDate = reservationRepository.findAll().stream()
-                .filter(r -> r.getCheckedInAt() != null && r.getCheckedInAt().toLocalDate().equals(date))
-                .count();
+        long checkedInOnDate = reservationRepository.countByCheckedInAtBetween(dayStart, dayEnd);
         if (checkedInOnDate == 0 && isToday) {
-            checkedInOnDate = reservationRepository.findByCheckedInAtIsNotNull().size()
+            // Mövcud davranış saxlanılıb: bu gün heç kim keçməyibsə ümumi say göstərilir.
+            checkedInOnDate = reservationRepository.countByCheckedInAtIsNotNull()
                     + ticketRepository.countByIsUsedTrue();
         }
 
         return AdminDashboardDto.builder()
                 .selectedDate(date)
                 .todayRevenue(todayOnline.add(todayPos))
-                .totalRevenue(sum(successful))
+                .totalRevenue(paymentRepository.sumAmountByStatus(PaymentStatus.SUCCESS))
                 .todayOnlineRevenue(todayOnline)
                 .todayPosRevenue(todayPos)
                 .todayTransactions(todayPayments.size())
-                .totalPayments(payments.size())
-                .successfulPayments(successful.size())
+                .totalPayments(paymentRepository.count())
+                .successfulPayments(paymentRepository.countByStatus(PaymentStatus.SUCCESS))
                 .pendingPayments(todayPayments.stream()
                         .filter(payment -> payment.getStatus() == PaymentStatus.PENDING).count())
                 .failedPayments(todayPayments.stream()

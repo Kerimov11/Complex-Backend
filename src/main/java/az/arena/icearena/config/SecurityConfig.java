@@ -1,10 +1,14 @@
 // File: src/main/java/az/arena/icearena/config/SecurityConfig.java
 package az.arena.icearena.config;
 
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -65,10 +69,30 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
+                // Giriş tələb olunan ünvana token olmadan/bitmiş token ilə müraciət 403 yox, 401 qaytarır —
+                // frontend bu siqnaldan avtomatik çıxış (re-login) üçün istifadə edir.
+                .exceptionHandling(handling -> handling
+                        .authenticationEntryPoint((request, response, ex) -> writeJson(response,
+                                HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized",
+                                "Sessiya bitib və ya giriş tələb olunur. Zəhmət olmasa yenidən daxil olun."))
+                        .accessDeniedHandler((request, response, ex) -> writeJson(response,
+                                HttpServletResponse.SC_FORBIDDEN, "Forbidden",
+                                "Bu əməliyyat üçün icazəniz yoxdur."))
+                )
                 .authenticationProvider(authenticationProvider)
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
+    }
+
+    private static void writeJson(HttpServletResponse response, int status, String error, String message)
+            throws IOException {
+        response.setStatus(status);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.getWriter().write("{\"status\":" + status
+                + ",\"error\":\"" + error + "\""
+                + ",\"message\":\"" + message + "\"}");
     }
 }

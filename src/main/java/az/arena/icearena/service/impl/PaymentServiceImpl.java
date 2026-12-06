@@ -27,13 +27,24 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class PaymentServiceImpl implements PaymentService {
+
+    /**
+     * Hələlik real ödəniş provayderi yoxdur: istifadəçi öz ödənişini /pay ilə təsdiqləyir. Provayder
+     * (webhook ilə processPayment) qoşulduqda bunu false edin — /pay bağlanır.
+     */
+    @Value("${app.payments.demo-gateway-enabled:true}")
+    private boolean demoGatewayEnabled;
 
     private final PaymentRepository paymentRepository;
     private final TicketRepository ticketRepository;
@@ -131,22 +142,35 @@ public class PaymentServiceImpl implements PaymentService {
         if (!reservationIds.isEmpty()) {
             amount = verifyServerPrice(user, request, reservationIds);
         }
-        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BadRequestException("Ödəniş məbləği düzgün deyil.");
+        }
+        // 0 məbləğ yalnız server tərəfindən təsdiqlənmiş (rezervasiyalı) pulsuz sifarişlər üçün qəbul olunur.
+        boolean freeOrder = amount.compareTo(BigDecimal.ZERO) == 0;
+        if (freeOrder && reservationIds.isEmpty()) {
             throw new BadRequestException("Ödəniş məbləği 0-dan böyük olmalıdır.");
         }
 
+        LocalDateTime now = LocalDateTime.now();
         Payment payment = Payment.builder()
                 .transactionId(UUID.randomUUID().toString())
                 .reference(request.getReference())
                 .amount(amount)
-                .status(PaymentStatus.PENDING)
-                .paymentDate(LocalDateTime.now())
+                // Pulsuz sifarişdə ödəniş gözləməyə ehtiyac yoxdur: dərhal təsdiqlənir ki,
+                // rezervasiyalar PENDING qalıb "Biletlərim"də görünməz olmasın.
+                .status(freeOrder ? PaymentStatus.SUCCESS : PaymentStatus.PENDING)
+                .paymentDate(now)
+                .completionDate(freeOrder ? now : null)
                 .reservationIds(reservationIds.isEmpty()
                         ? null
                         : reservationIds.stream().map(String::valueOf).collect(Collectors.joining(",")))
                 .user(user)
                 .build();
-        return paymentRepository.save(payment);
+        Payment saved = paymentRepository.save(payment);
+        if (freeOrder) {
+            syncReservations(saved, PaymentStatus.SUCCESS);
+        }
+        return saved;
     }
 
     @Override
@@ -154,6 +178,9 @@ public class PaymentServiceImpl implements PaymentService {
     public Payment processPayment(String transactionId, PaymentStatus status) {
         Payment payment = paymentRepository.findByTransactionId(transactionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found with transactionId: " + transactionId));
+        if (status == PaymentStatus.SUCCESS && payment.getStatus() != PaymentStatus.SUCCESS) {
+            assertReservationsStillHeld(payment);
+        }
         applyStatus(payment, status);
         Payment saved = paymentRepository.save(payment);
         syncReservations(payment, status);
@@ -169,6 +196,13 @@ public class PaymentServiceImpl implements PaymentService {
         }
         if (payment.getStatus() != PaymentStatus.PENDING) {
             throw new BadRequestException("Bu ödəniş artıq emal olunub.");
+        }
+        if (status == PaymentStatus.SUCCESS) {
+            if (!demoGatewayEnabled) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Onlayn ödəniş hazırda aktiv deyil.");
+            }
+            assertReservationsStillHeld(payment);
         }
         applyStatus(payment, status);
         Payment saved = paymentRepository.save(payment);
@@ -266,6 +300,39 @@ public class PaymentServiceImpl implements PaymentService {
             reservationRepository.saveAll(reservations);
         }
         return expected;
+    }
+
+    /**
+     * Ödəniş uğurlu sayılmazdan əvvəl rezervasiyaların hələ də tutulduğunu yoxlayır: vaxtı bitib ləğv edilmiş
+     * sifariş üçün pul "alınıb" amma bilet olmaması vəziyyətinin qarşısını alır.
+     */
+    private void assertReservationsStillHeld(Payment payment) {
+        if (payment.getReservationIds() == null || payment.getReservationIds().isBlank()) {
+            return;
+        }
+        for (String part : payment.getReservationIds().split(",")) {
+            try {
+                Long id = Long.parseLong(part.trim());
+                boolean cancelled = reservationRepository.findById(id)
+                        .map(r -> r.getStatus() == Reservation.Status.CANCELLED)
+                        .orElse(true);
+                if (cancelled) {
+                    throw new BadRequestException(
+                            "Sifarişin vaxtı bitib və rezervasiya ləğv edilib. Zəhmət olmasa yenidən sifariş verin.");
+                }
+            } catch (NumberFormatException ignored) {
+                // Natamam reference-i atırıq.
+            }
+        }
+    }
+
+    @PostConstruct
+    void warnIfDemoGatewayEnabled() {
+        if (demoGatewayEnabled) {
+            log.warn("DEMO ÖDƏNİŞ GATEWAY AKTİVDİR (app.payments.demo-gateway-enabled=true): istənilən giriş etmiş "
+                    + "istifadəçi öz ödənişini ödəmədən 'uğurlu' edə bilər. Real ödəniş provayderi qoşulana "
+                    + "qədər onlayn satışı real pulla açmayın; qoşulduqdan sonra bu dəyəri false edin.");
+        }
     }
 
     private void syncReservations(Payment payment, PaymentStatus status) {

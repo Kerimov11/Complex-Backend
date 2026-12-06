@@ -13,9 +13,9 @@ import lombok.NoArgsConstructor;
 @Builder
 public class AuthenticationRequest {
 
-    @NotBlank(message = "Username is required")
+    @NotBlank(message = "İstifadəçi adı tələb olunur")
     private String username;
 
-    @NotBlank(message = "Password is required")
+    @NotBlank(message = "Şifrə tələb olunur")
     private String password;
 }

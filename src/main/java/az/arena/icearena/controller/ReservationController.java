@@ -26,27 +26,7 @@ public class ReservationController {
 
     private final ReservationService reservationService;
 
-    /** Köhnə brauzer testləri üçün saxlanılır. */
-    @GetMapping("/create")
-    @Operation(summary = "Rezervasiya yarat (köhnə GET variantı)")
-    public ResponseEntity<ReservationResponseDto> createReservation(
-            @RequestParam(required = false) Long userId,
-            @RequestParam Long sessionId,
-            @RequestParam Long skateId,
-            @RequestParam(required = false)
-            @DateTimeFormat(pattern = "HH:mm") LocalTime startTime,
-            @RequestParam(required = false) Integer durationMinutes,
-            @RequestParam(required = false) String voucherCode,
-            @RequestParam(required = false) String participantName,
-            @RequestParam(required = false) Integer participantAge,
-            Principal principal,
-            Authentication authentication) {
-        return ResponseEntity.ok(ReservationResponseDto.fromEntity(create(userId, sessionId, skateId, startTime,
-                durationMinutes, voucherCode, participantName, participantAge,
-                principal, authentication)));
-    }
-
-    /** Frontend üçün əsas yaratma endpoint-i — state dəyişdiyi üçün POST. */
+    /** Frontend üçün əsas yaratma endpoint-i — state dəyişdiyi üçün POST (köhnə GET variantı silindi). */
     @PostMapping("/create")
     @Operation(summary = "Rezervasiya yarat + dinamik bilet müddəti yoxlaması")
     public ResponseEntity<ReservationResponseDto> createReservationPost(

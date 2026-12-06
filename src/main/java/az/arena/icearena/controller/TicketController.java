@@ -6,9 +6,13 @@ import az.arena.icearena.service.TicketService;
 import jakarta.validation.Valid;
 import java.security.Principal;
 import java.util.List;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,6 +24,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/tickets")
 @RequiredArgsConstructor
 public class TicketController {
+
+    private static final Set<String> STAFF_AUTHORITIES = Set.of(
+            "ROLE_ADMIN", "ROLE_CASHIER", "ROLE_COORDINATOR", "ROLE_VOLUNTEER");
 
     private final TicketService ticketService;
 
@@ -41,9 +48,18 @@ public class TicketController {
         return ResponseEntity.ok(ticketService.getTicketsBySession(sessionId));
     }
 
+    /** Bileti yalnız sahibi və ya işçilər (admin/kassir/koordinator/könüllü) kodla görə bilər. */
     @GetMapping("/code/{ticketCode}")
-    public ResponseEntity<TicketDto> getTicketByCode(@PathVariable String ticketCode) {
-        return ResponseEntity.ok(ticketService.getTicketByCode(ticketCode));
+    public ResponseEntity<TicketDto> getTicketByCode(@PathVariable String ticketCode,
+                                                     Authentication authentication) {
+        TicketDto ticket = ticketService.getTicketByCode(ticketCode);
+        boolean staff = authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .anyMatch(STAFF_AUTHORITIES::contains);
+        if (!staff && !authentication.getName().equals(ticket.getUsername())) {
+            throw new AccessDeniedException("Bu bilet sizə aid deyil.");
+        }
+        return ResponseEntity.ok(ticket);
     }
 
     @PostMapping("/validate/{ticketCode}")

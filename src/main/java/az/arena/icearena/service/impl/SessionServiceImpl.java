@@ -4,9 +4,12 @@ package az.arena.icearena.service.impl;
 import az.arena.icearena.dto.SessionAvailabilityDto;
 import az.arena.icearena.dto.SessionDto;
 import az.arena.icearena.entity.Session;
+import az.arena.icearena.exception.BadRequestException;
 import az.arena.icearena.exception.ResourceNotFoundException;
 import az.arena.icearena.mapper.SessionMapper;
+import az.arena.icearena.repository.ReservationRepository;
 import az.arena.icearena.repository.SessionRepository;
+import az.arena.icearena.repository.TicketRepository;
 import az.arena.icearena.service.SessionService;
 import az.arena.icearena.service.SessionTimeService;
 import java.time.LocalDate;
@@ -26,6 +29,8 @@ public class SessionServiceImpl implements SessionService {
     private final SessionRepository sessionRepository;
     private final SessionMapper sessionMapper;
     private final SessionTimeService sessionTimeService;
+    private final ReservationRepository reservationRepository;
+    private final TicketRepository ticketRepository;
 
     @Override
     @Transactional
@@ -34,6 +39,7 @@ public class SessionServiceImpl implements SessionService {
         if (session.getAvailableTickets() == null) {
             session.setAvailableTickets(session.getMaxTicketLimit());
         }
+        validateSession(session);
         Session savedSession = sessionRepository.save(session);
         return enrich(sessionMapper.toDto(savedSession), savedSession);
     }
@@ -53,6 +59,7 @@ public class SessionServiceImpl implements SessionService {
             int adjusted = oldAvailable + (newMax - oldMax);
             session.setAvailableTickets(Math.max(0, Math.min(newMax, adjusted)));
         }
+        validateSession(session);
         Session updatedSession = sessionRepository.save(session);
         return enrich(sessionMapper.toDto(updatedSession), updatedSession);
     }
@@ -63,7 +70,28 @@ public class SessionServiceImpl implements SessionService {
         if (!sessionRepository.existsById(sessionId)) {
             throw new ResourceNotFoundException("Session not found with id: " + sessionId);
         }
+        // Bilet/rezervasiyası olan seans silinsə ödənmiş biletlər yetim qalardı (və ya FK xətası verərdi).
+        if (reservationRepository.existsBySessionId(sessionId) || ticketRepository.existsBySessionId(sessionId)) {
+            throw new BadRequestException(
+                    "Bu seansda satılmış biletlər var, silmək olmaz. Əvəzinə seansı bloklayın.");
+        }
         sessionRepository.deleteById(sessionId);
+    }
+
+    private void validateSession(Session session) {
+        if (session.getSessionDate() == null || session.getStartTime() == null || session.getEndTime() == null) {
+            throw new BadRequestException("Seansın tarixi, başlama və bitmə vaxtı tələb olunur.");
+        }
+        if (!session.getStartTime().isBefore(session.getEndTime())) {
+            throw new BadRequestException("Seansın başlama vaxtı bitmə vaxtından əvvəl olmalıdır.");
+        }
+        if (session.getMaxTicketLimit() == null || session.getMaxTicketLimit() < 0) {
+            throw new BadRequestException("Maksimum bilet sayı mənfi ola bilməz.");
+        }
+        if (session.getAvailableTickets() == null || session.getAvailableTickets() < 0
+                || session.getAvailableTickets() > session.getMaxTicketLimit()) {
+            throw new BadRequestException("Boş yer sayı 0 ilə maksimum bilet sayı arasında olmalıdır.");
+        }
     }
 
     @Override

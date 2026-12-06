@@ -20,6 +20,8 @@ public class TicketPurchaseRequest {
     @NotNull(message = "Ticket type is required")
     private TicketType ticketType;
 
-    @NotNull(message = "Number of tickets is required")
+    @NotNull(message = "Bilet sayı tələb olunur")
+    @jakarta.validation.constraints.Min(value = 1, message = "Bilet sayı ən azı 1 olmalıdır")
+    @jakarta.validation.constraints.Max(value = 50, message = "Bir sifarişdə ən çoxu 50 bilet ola bilər")
     private Integer quantity;
 }

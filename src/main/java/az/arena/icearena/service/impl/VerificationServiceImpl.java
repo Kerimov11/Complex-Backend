@@ -254,12 +254,14 @@ public class VerificationServiceImpl implements VerificationService {
             }
         }
 
-        // 3. RES-123 və ya birbaşa ID ilə axtarış
+        // 3. RES-123 və ya birbaşa ID ilə axtarış — YALNIZ bilet kodu olmayan köhnə rezervasiyalar üçün.
+        // Kodu olan rezervasiya ardıcıl/təxmin olunan ID ilə tapılmır: əks halda müştəri başqasının
+        // ödənilmiş biletinin ID-sini QR kimi göstərib turniketdən keçə bilərdi.
         String upper = clean.toUpperCase(Locale.ROOT);
         if (upper.startsWith("RES-")) {
             try {
                 Long id = Long.parseLong(upper.substring(4).trim());
-                Optional<Reservation> r = reservationRepository.findById(id);
+                Optional<Reservation> r = reservationRepository.findById(id).filter(this::hasNoVoucherCode);
                 if (r.isPresent()) {
                     return List.of(r.get());
                 }
@@ -267,13 +269,17 @@ public class VerificationServiceImpl implements VerificationService {
         }
         try {
             Long id = Long.parseLong(clean);
-            Optional<Reservation> r = reservationRepository.findById(id);
+            Optional<Reservation> r = reservationRepository.findById(id).filter(this::hasNoVoucherCode);
             if (r.isPresent()) {
                 return List.of(r.get());
             }
         } catch (NumberFormatException ignored) {}
 
         return List.of();
+    }
+
+    private boolean hasNoVoucherCode(Reservation reservation) {
+        return reservation.getVoucherCode() == null || reservation.getVoucherCode().isBlank();
     }
 
     /**
@@ -442,7 +448,7 @@ public class VerificationServiceImpl implements VerificationService {
             }
         }
 
-        for (Ticket ticket : ticketRepository.findAll()) {
+        for (Ticket ticket : ticketRepository.findByIsUsedTrueOrCashierVerifiedAtIsNotNull()) {
             VerificationResultDto result = lookupTicket(ticket, ticket.getTicketCode());
             if (Boolean.TRUE.equals(ticket.getIsUsed())) {
                 if (result.isActiveOnIce()) {
@@ -847,12 +853,10 @@ public class VerificationServiceImpl implements VerificationService {
         if (ids.isEmpty()) {
             return null;
         }
-        return paymentRepository.findAll().stream()
-                .filter(payment -> payment.getReservationIds() != null
-                        && !payment.getReservationIds().isBlank())
-                .filter(payment -> Arrays.stream(payment.getReservationIds().split(","))
-                        .map(String::trim)
-                        .anyMatch(ids::contains))
+        // Bütün ödənişləri yükləmək əvəzinə yalnız bu rezervasiyalara bağlı ödənişlər oxunur.
+        return ids.stream()
+                .flatMap(id -> paymentRepository.findByReservationId(id).stream())
+                .distinct()
                 .max(Comparator.comparing(Payment::getPaymentDate,
                         Comparator.nullsFirst(Comparator.naturalOrder())))
                 .orElse(null);

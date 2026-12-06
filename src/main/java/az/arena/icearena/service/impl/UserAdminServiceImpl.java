@@ -319,8 +319,8 @@ public class UserAdminServiceImpl implements UserAdminService {
                         .map(Role::getName)
                         .sorted(Comparator.comparing(RoleName::name))
                         .toList())
-                .ticketCount(ticketRepository.findByUserId(user.getId()).size())
-                .reservationCount(reservationRepository.findByUserId(user.getId()).size())
+                .ticketCount((int) ticketRepository.countByUserId(user.getId()))
+                .reservationCount((int) reservationRepository.countByUserId(user.getId()))
                 .build();
     }
 

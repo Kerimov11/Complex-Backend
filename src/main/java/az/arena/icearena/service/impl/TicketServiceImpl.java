@@ -62,7 +62,8 @@ public class TicketServiceImpl implements TicketService {
     @Override
     @Transactional
     public List<TicketDto> purchaseTickets(TicketPurchaseRequest request, String username) {
-        Session session = sessionRepository.findById(request.getSessionId())
+        // Seans sətri kilidlənir: eyni anda iki alış son yerləri ikiqat satmasın.
+        Session session = sessionRepository.findByIdForUpdate(request.getSessionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Session not found with id: " + request.getSessionId()));
 
         User user = userRepository.findByUsername(username)
@@ -70,8 +71,15 @@ public class TicketServiceImpl implements TicketService {
 
         customerVerificationService.requireTicketPurchaseEligibility(user);
 
+        if (Boolean.TRUE.equals(session.getBlocked())) {
+            throw new BadRequestException("Bu seans hazırda bloklanıb.");
+        }
         if (session.getAvailableTickets() != null) {
-            session.setAvailableTickets(Math.max(0, session.getAvailableTickets() - request.getQuantity()));
+            if (session.getAvailableTickets() < request.getQuantity()) {
+                throw new BadRequestException(
+                        "Bu seansda kifayət qədər boş yer yoxdur. Qalıq: " + session.getAvailableTickets());
+            }
+            session.setAvailableTickets(session.getAvailableTickets() - request.getQuantity());
             sessionRepository.save(session);
         }
 

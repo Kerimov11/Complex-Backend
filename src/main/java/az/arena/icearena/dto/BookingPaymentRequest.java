@@ -19,7 +19,9 @@ import lombok.NoArgsConstructor;
 public class BookingPaymentRequest {
 
     @NotNull(message = "Məbləğ tələb olunur")
-    @DecimalMin(value = "0.01", message = "Məbləğ 0-dan böyük olmalıdır")
+    // 0 yalnız endirim nəticəsində tam pulsuz olan sifarişlər üçündür; server qiyməti yenidən hesablayır
+    // və rezervasiya olmadan 0 məbləğli ödəniş qəbul etmir.
+    @DecimalMin(value = "0.00", message = "Məbləğ mənfi ola bilməz")
     private BigDecimal amount;
 
     @Size(max = 100, message = "Referans maksimum 100 simvol ola bilər")

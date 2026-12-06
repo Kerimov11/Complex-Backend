@@ -102,15 +102,22 @@ public class User {
     @Column
     private LocalDateTime identityConfirmedAt;
 
+    /** Şifrə bərpa kodunun BCrypt hash-i (açıq mətn saxlanmır). */
     @JsonIgnore
     @ToString.Exclude
-    @Column(length = 12)
+    @Column(length = 100)
     private String passwordResetCode;
 
     @JsonIgnore
     @ToString.Exclude
     @Column
     private LocalDateTime passwordResetExpiresAt;
+
+    /** Cari bərpa kodu üçün uğursuz cəhdlərin sayı (limit aşılanda kod ləğv olunur). */
+    @JsonIgnore
+    @ToString.Exclude
+    @Column
+    private Integer passwordResetAttempts;
 
     @Builder.Default
     @ManyToMany(fetch = FetchType.EAGER)

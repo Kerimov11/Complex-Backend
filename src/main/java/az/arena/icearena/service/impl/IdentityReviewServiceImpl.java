@@ -65,9 +65,8 @@ public class IdentityReviewServiceImpl implements IdentityReviewService {
                 ? userRepository.findByIdentityReviewStatusIsNotNullOrderByIdentityConfirmedAtDesc()
                 : userRepository.findByIdentityReviewStatusOrderByIdentityConfirmedAtDesc(normalized);
 
-        List<Reservation> ticketReservations = reservationRepository.findAll().stream()
-                .filter(r -> r.getStatus() == Reservation.Status.CONFIRMED
-                        || "REJECTED".equals(r.getReviewStatus()))
+        List<Reservation> ticketReservations = reservationRepository
+                .findByStatusOrReviewStatus(Reservation.Status.CONFIRMED, "REJECTED").stream()
                 .filter(r -> {
                     String effectiveStatus = r.getReviewStatus();
                     if (effectiveStatus == null && hasAnyTicketDocument(r)) {

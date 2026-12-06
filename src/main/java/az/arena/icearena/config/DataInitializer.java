@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import az.arena.icearena.service.SessionScheduleService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -52,17 +54,52 @@ public class DataInitializer {
     private final DiscountRuleRepository discountRuleRepository;
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbcTemplate;
+    private final SessionScheduleService sessionScheduleService;
+
+    /**
+     * Məlum parolları olan demo/admin/əməkdaş hesablarını yaradır. YALNIZ lokal inkişaf və testlər üçün
+     * (dev profili və ya SEED_DEMO_USERS=true). Production-da false qalmalıdır.
+     */
+    @Value("${app.seed.demo-users:false}")
+    private boolean seedDemoUsers;
+
+    /** İlk admin hesabı: bazada admin yoxdursa və ADMIN_PASSWORD verilibsə yaradılır. */
+    @Value("${app.bootstrap.admin.username:admin}")
+    private String bootstrapAdminUsername;
+
+    @Value("${app.bootstrap.admin.email:}")
+    private String bootstrapAdminEmail;
+
+    @Value("${app.bootstrap.admin.password:}")
+    private String bootstrapAdminPassword;
+
+    /** Əvvəlki versiyalarda seed edilən hesablar və onların məlum parolları. */
+    private static final java.util.Map<String, String> KNOWN_DEFAULT_PASSWORDS = java.util.Map.of(
+            "admin", "admin123",
+            "demo", "demo123",
+            "cashier", "cashier123",
+            "volunteer", "volunteer123",
+            "coordinator", "coordinator123"
+    );
 
     @Bean
     public CommandLineRunner seedDatabase() {
         return args -> {
             migratePaymentStatusColumn();
             seedRoles();
-            seedDemoUser();
-            seedAdminUser();
-            seedStaffUsers();
-            seedSessions();
-            seedShiftSlots();
+            if (seedDemoUsers) {
+                log.warn("DEMO İSTİFADƏÇİLƏR AKTİVDİR (app.seed.demo-users=true): məlum parollu hesablar yaradılır. "
+                        + "Bu rejim production üçün DEYİL.");
+                seedDemoUser();
+                seedAdminUser();
+                seedStaffUsers();
+            } else {
+                seedBootstrapAdmin();
+            }
+            warnAboutKnownDefaultPasswords();
+            // Seanslar və növbə slotları hər başlanğıcda (və hər gecə) irəliyə uzadılır.
+            sessionScheduleService.ensureUpcomingSessions();
+            sessionScheduleService.ensureUpcomingShiftSlots();
             seedSkates();
             seedDiscountRules();
             log.info("Data initializer completed: roles={}, users={}, sessions={}, shiftSlots={}, skates={}, discounts={}",
@@ -87,6 +124,8 @@ public class DataInitializer {
         }
         widenColumn("users", "identity_document_number", 255);
         widenColumn("users", "fin_code", 255);
+        // Bərpa kodu artıq BCrypt hash kimi saxlanılır (60 simvol).
+        widenColumn("users", "password_reset_code", 100);
         initVersionColumn("skates");
         initVersionColumn("sessions");
     }
@@ -115,6 +154,73 @@ public class DataInitializer {
                 roleRepository.save(Role.builder().name(roleName).build());
             }
         }
+    }
+
+    /**
+     * Production üçün ilk admin: yalnız bazada heç bir ADMIN yoxdursa və ADMIN_PASSWORD
+     * (app.bootstrap.admin.password) verilibsə yaradılır. Parol heç vaxt kodda və ya repoda saxlanmır.
+     * Hesab artıq mövcuddursa toxunulmur (parol sıfırlanmır).
+     */
+    private void seedBootstrapAdmin() {
+        boolean adminExists = userRepository.findAll().stream()
+                .anyMatch(u -> u.getRoles().stream().anyMatch(r -> r.getName() == RoleName.ROLE_ADMIN));
+        if (adminExists) {
+            return;
+        }
+        String password = bootstrapAdminPassword == null ? "" : bootstrapAdminPassword;
+        if (password.isBlank()) {
+            log.warn("Bazada admin hesabı yoxdur. İlk admini yaratmaq üçün ADMIN_PASSWORD "
+                    + "(və istəyə görə ADMIN_USERNAME, ADMIN_EMAIL) mühit dəyişənini təyin edib yenidən başladın.");
+            return;
+        }
+        if (password.length() < 10) {
+            log.error("ADMIN_PASSWORD ən azı 10 simvol olmalıdır — admin hesabı yaradılmadı.");
+            return;
+        }
+        String username = bootstrapAdminUsername == null || bootstrapAdminUsername.isBlank()
+                ? "admin" : bootstrapAdminUsername.trim();
+        if (userRepository.existsByUsername(username)) {
+            log.error("'{}' istifadəçi adı artıq mövcuddur, lakin admin deyil — ilk admin yaradılmadı. "
+                    + "ADMIN_USERNAME ilə başqa ad seçin.", username);
+            return;
+        }
+        String email = bootstrapAdminEmail == null || bootstrapAdminEmail.isBlank()
+                ? username + "@icearena.az" : bootstrapAdminEmail.trim().toLowerCase(java.util.Locale.ROOT);
+
+        Set<Role> roles = new HashSet<>();
+        roles.add(roleRepository.findByName(RoleName.ROLE_USER)
+                .orElseThrow(() -> new IllegalStateException("ROLE_USER seed olunmadı")));
+        roles.add(roleRepository.findByName(RoleName.ROLE_ADMIN)
+                .orElseThrow(() -> new IllegalStateException("ROLE_ADMIN seed olunmadı")));
+
+        userRepository.save(User.builder()
+                .username(username)
+                .email(email)
+                .password(passwordEncoder.encode(password))
+                .firstName("Arena")
+                .lastName("Admin")
+                .roles(roles)
+                .build());
+        log.info("İlk admin hesabı yaradıldı: {}", username);
+    }
+
+    /**
+     * Köhnə versiyalar məlum parollarla (admin123 və s.) hesab yaradırdı. Bazada hələ də belə hesab
+     * varsa, açıq şəkildə xəbərdarlıq edir — parolu dərhal dəyişin və ya hesabı silin.
+     */
+    private void warnAboutKnownDefaultPasswords() {
+        KNOWN_DEFAULT_PASSWORDS.forEach((username, knownPassword) ->
+                userRepository.findByUsername(username)
+                        .filter(user -> user.getPassword() != null
+                                && passwordEncoder.matches(knownPassword, user.getPassword()))
+                        .ifPresent(user -> {
+                            if (seedDemoUsers) {
+                                log.warn("Demo hesabı məlum parolla aktivdir: {}", username);
+                            } else {
+                                log.error("TƏHLÜKƏSİZLİK: '{}' hesabı hələ də məlum default parolla işləyir. "
+                                        + "Parolu DƏRHAL dəyişin və ya hesabı silin.", username);
+                            }
+                        }));
     }
 
     private void seedDemoUser() {
@@ -221,111 +327,6 @@ public class DataInitializer {
                 .phoneNumber(phone)
                 .roles(roles)
                 .build());
-    }
-
-    /**
-     * Frontend-in iş saatları cədvəli ilə eyni aralıqları seed edir.
-     * Beləliklə istifadəçinin seçdiyi istənilən 5 dəqiqəlik slot
-     * backend-də mövcud bir seansa düşür və rezervasiya yaradıla bilir.
-     */
-    private void seedSessions() {
-        if (sessionRepository.count() > 0) {
-            List<Session> toUpdate = sessionRepository.findAll().stream()
-                    .filter(s -> s.getMaxTicketLimit() == null || s.getMaxTicketLimit() < 500)
-                    .toList();
-            if (!toUpdate.isEmpty()) {
-                for (Session session : toUpdate) {
-                    int oldLimit = session.getMaxTicketLimit() == null ? 50 : session.getMaxTicketLimit();
-                    int oldAvailable = session.getAvailableTickets() == null ? oldLimit : session.getAvailableTickets();
-                    int sold = Math.max(0, oldLimit - oldAvailable);
-                    session.setMaxTicketLimit(500);
-                    session.setAvailableTickets(Math.max(0, 500 - sold));
-                }
-                sessionRepository.saveAll(toUpdate);
-                log.info("Upgraded {} existing sessions to maxTicketLimit=500", toUpdate.size());
-            }
-            return;
-        }
-
-        LocalDate today = LocalDate.now();
-        for (int offset = 0; offset < 14; offset++) {
-            LocalDate date = today.plusDays(offset);
-            for (TimeRange range : workingRanges(date.getDayOfWeek())) {
-                sessionRepository.save(buildSession(date, range.start(), range.end()));
-            }
-        }
-
-        log.info("Seeded sessions for 14 days ({} total)", sessionRepository.count());
-    }
-
-    private void seedShiftSlots() {
-        if (shiftSlotRepository.count() > 0) {
-            return;
-        }
-        LocalDate today = LocalDate.now();
-        for (int offset = 0; offset < 14; offset++) {
-            LocalDate date = today.plusDays(offset);
-            for (TimeRange range : defaultShiftRanges(date.getDayOfWeek())) {
-                shiftSlotRepository.save(ShiftSlot.builder()
-                        .shiftDate(date)
-                        .startTime(range.start())
-                        .endTime(range.end())
-                        .active(true)
-                        .createdAt(java.time.LocalDateTime.now())
-                        .updatedAt(java.time.LocalDateTime.now())
-                        .build());
-            }
-        }
-        log.info("Seeded volunteer shift slots for 14 days ({} total)",
-                shiftSlotRepository.count());
-    }
-
-    private List<TimeRange> defaultShiftRanges(DayOfWeek day) {
-        if (day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY) {
-            return List.of(
-                    new TimeRange(LocalTime.of(9, 50), LocalTime.of(13, 0)),
-                    new TimeRange(LocalTime.of(13, 0), LocalTime.of(16, 15)),
-                    new TimeRange(LocalTime.of(16, 0), LocalTime.of(19, 15)),
-                    new TimeRange(LocalTime.of(19, 0), LocalTime.of(22, 0))
-            );
-        }
-        return List.of(
-                new TimeRange(LocalTime.of(9, 0), LocalTime.of(12, 25)),
-                new TimeRange(LocalTime.of(12, 10), LocalTime.of(14, 30)),
-                new TimeRange(LocalTime.of(18, 15), LocalTime.of(22, 0))
-        );
-    }
-
-    private List<TimeRange> workingRanges(DayOfWeek day) {
-        return switch (day) {
-            case MONDAY, TUESDAY, WEDNESDAY -> List.of(
-                    new TimeRange(LocalTime.of(10, 30), LocalTime.of(13, 45)),
-                    new TimeRange(LocalTime.of(18, 45), LocalTime.of(21, 30))
-            );
-            case THURSDAY, FRIDAY -> List.of(
-                    new TimeRange(LocalTime.of(10, 0), LocalTime.of(13, 45)),
-                    new TimeRange(LocalTime.of(18, 45), LocalTime.of(21, 30))
-            );
-            case SATURDAY -> List.of(
-                    new TimeRange(LocalTime.of(10, 45), LocalTime.of(22, 0))
-            );
-            case SUNDAY -> List.of(
-                    new TimeRange(LocalTime.of(10, 0), LocalTime.of(22, 0))
-            );
-        };
-    }
-
-    private Session buildSession(LocalDate date, LocalTime start, LocalTime end) {
-        return Session.builder()
-                .sessionDate(date)
-                .startTime(start)
-                .endTime(end)
-                .maxTicketLimit(500)
-                .availableTickets(500)
-                .build();
-    }
-
-    private record TimeRange(LocalTime start, LocalTime end) {
     }
 
     private static final int DEFAULT_SKATE_STOCK = 50;

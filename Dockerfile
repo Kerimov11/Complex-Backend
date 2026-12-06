@@ -12,6 +12,8 @@ FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 RUN mkdir -p /app/data
 COPY --from=builder /app/target/*.jar app.jar
+# Seans saatları Bakı vaxtı ilədir (proqram də default qurşağı özü təyin edir).
+ENV TZ=Asia/Baku
 ENV PORT=8080
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-Duser.timezone=Asia/Baku", "-jar", "app.jar"]
