@@ -3,6 +3,7 @@ package az.arena.icearena.dto;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import lombok.AllArgsConstructor;
@@ -57,4 +58,7 @@ public class DiscountRequest {
     private Integer shaheedCount;
     /** Şəhidlik sənədi təsdiqli olub? */
     private Boolean shaheedVerified;
+    /** Admin tərəfindən yaradılmış promo kod (yalnız daxil olmuş istifadəçi üçün). */
+    @Size(max = 40, message = "Promo kod maksimum 40 simvol ola bilər")
+    private String promoCode;
 }

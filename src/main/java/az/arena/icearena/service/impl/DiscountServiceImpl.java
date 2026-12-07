@@ -6,12 +6,14 @@ import az.arena.icearena.dto.DiscountRuleDto;
 import az.arena.icearena.dto.PriceLineDto;
 import az.arena.icearena.entity.DiscountRule;
 import az.arena.icearena.entity.DiscountType;
+import az.arena.icearena.entity.PromoCode;
 import az.arena.icearena.entity.Session;
 import az.arena.icearena.exception.BadRequestException;
 import az.arena.icearena.exception.ResourceNotFoundException;
 import az.arena.icearena.repository.DiscountRuleRepository;
 import az.arena.icearena.repository.SessionRepository;
 import az.arena.icearena.service.DiscountService;
+import az.arena.icearena.service.PromoCodeService;
 import az.arena.icearena.service.SessionTimeService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -47,10 +49,11 @@ public class DiscountServiceImpl implements DiscountService {
     private final DiscountRuleRepository discountRuleRepository;
     private final SessionRepository sessionRepository;
     private final SessionTimeService sessionTimeService;
+    private final PromoCodeService promoCodeService;
 
     @Override
     @Transactional(readOnly = true)
-    public DiscountBreakdownDto calculate(DiscountRequest request) {
+    public DiscountBreakdownDto calculate(DiscountRequest request, String username) {
         validateRequest(request);
 
         boolean isHour = request.getDurationMinutes() == HOUR;
@@ -188,12 +191,28 @@ public class DiscountServiceImpl implements DiscountService {
                     percent(sundayRule.getPercent(), new BigDecimal("20.00"))));
         }
 
+        // 9) Promo kod — admin tərəfindən yaradılır, yalnız daxil olmuş istifadəçi üçün. Digər endirimlərlə
+        // toplanmır: ən sərfəli variant seçilir; bərabərlikdə promo ən sonda əlavə edildiyi üçün istifadə olunmur.
+        String requestedPromo = request.getPromoCode() == null ? "" : request.getPromoCode().trim();
+        PromoCode promo = null;
+        if (!requestedPromo.isEmpty()) {
+            if (username == null) {
+                throw new BadRequestException("Promo kodu istifadə etmək üçün hesabınıza daxil olun.");
+            }
+            promo = promoCodeService.requireUsable(requestedPromo, username);
+            candidates.add(promoCandidate(promo, original, unit, qty));
+        }
+
         Candidate best = candidates.stream()
                 .min(Comparator.comparing(Candidate::finalPrice)
                         .thenComparing(candidate -> candidate.freeTickets() > 0 ? 0 : 1))
                 .orElse(null);
 
         List<String> notes = new ArrayList<>();
+        boolean promoApplied = best != null && best.type() == DiscountType.PROMO;
+        if (promo != null && !promoApplied) {
+            notes.add("Promo kod (" + promo.getCode() + ") tətbiq olunmadı: seçilmiş digər endirim daha sərfəlidir.");
+        }
         if (!isHour) {
             notes.add("Yarım saatlıq biletlərə faiz endirimləri tətbiq olunmur.");
         }
@@ -233,6 +252,9 @@ public class DiscountServiceImpl implements DiscountService {
                 .dayType(dayType)
                 .groupEligible(groupEligible)
                 .fivePlusOneEligible(qty >= fiveMin)
+                .promoCode(promo == null ? null : promo.getCode())
+                .promoApplied(promo != null && promoApplied)
+                .promoDiscountAmount(promoApplied ? discountAmount : BigDecimal.ZERO.setScale(2))
                 .lines(lines)
                 .notes(notes);
 
@@ -385,6 +407,32 @@ public class DiscountServiceImpl implements DiscountService {
                         .total(finalPrice)
                         .build())
         );
+    }
+
+    private Candidate promoCandidate(PromoCode promo, BigDecimal original, BigDecimal unit, int qty) {
+        BigDecimal discount = promoCodeService.discountFor(promo, original);
+        BigDecimal finalPrice = money(original.subtract(discount));
+        BigDecimal discountedUnit = money(finalPrice.divide(BigDecimal.valueOf(qty), 4, RoundingMode.HALF_UP));
+        List<PriceLineDto> lines = new ArrayList<>();
+        lines.add(PriceLineDto.builder()
+                .label("Standart giriş")
+                .quantity(qty)
+                .unitPrice(unit)
+                .total(original)
+                .build());
+        lines.add(PriceLineDto.builder()
+                .label("Promo kod endirimi (" + promo.getCode() + ")")
+                .quantity(1)
+                .unitPrice(discount.negate())
+                .total(discount.negate())
+                .build());
+        return new Candidate(
+                DiscountType.PROMO,
+                "Promo kod " + promo.getCode() + " — " + promoCodeService.describeValue(promo) + " endirim",
+                finalPrice,
+                0,
+                discountedUnit,
+                lines);
     }
 
     private Candidate freeCandidate(DiscountType type,

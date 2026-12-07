@@ -33,4 +33,7 @@ public class PaymentDto {
     private String cashierUsername;
     private String customerName;
     private Integer quantity;
+    private LocalDateTime refundedAt;
+    private String promoCode;
+    private BigDecimal promoDiscountAmount;
 }

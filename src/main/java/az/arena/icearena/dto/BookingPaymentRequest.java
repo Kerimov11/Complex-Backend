@@ -47,4 +47,8 @@ public class BookingPaymentRequest {
     private Boolean shaheed;
     private Integer shaheedCount;
     private Boolean shaheedVerified;
+
+    /** Promo kod (server qiyməti yenidən hesablayır; yalnız ən sərfəli endirim olduqda tətbiq olunur). */
+    @Size(max = 40, message = "Promo kod maksimum 40 simvol ola bilər")
+    private String promoCode;
 }

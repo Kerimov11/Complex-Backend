@@ -39,6 +39,12 @@ public class DiscountBreakdownDto {
     private Boolean groupEligible;
     private Boolean fivePlusOneEligible;
 
+    /** İstifadəçinin daxil etdiyi (təsdiqlənmiş) promo kod; daxil edilməyibsə null. */
+    private String promoCode;
+    /** Promo kod ən sərfəli endirim olub tətbiq olundumu. */
+    private Boolean promoApplied;
+    private BigDecimal promoDiscountAmount;
+
     @Builder.Default
     private List<PriceLineDto> lines = new ArrayList<>();
     @Builder.Default

@@ -1,7 +1,9 @@
 package az.arena.icearena.controller;
 
+import az.arena.icearena.dto.RefundResultDto;
 import az.arena.icearena.dto.TicketDto;
 import az.arena.icearena.dto.TicketPurchaseRequest;
+import az.arena.icearena.service.RefundService;
 import az.arena.icearena.service.TicketService;
 import jakarta.validation.Valid;
 import java.security.Principal;
@@ -29,6 +31,7 @@ public class TicketController {
             "ROLE_ADMIN", "ROLE_CASHIER", "ROLE_COORDINATOR", "ROLE_VOLUNTEER");
 
     private final TicketService ticketService;
+    private final RefundService refundService;
 
     @PostMapping("/purchase")
     public ResponseEntity<List<TicketDto>> purchaseTickets(
@@ -73,5 +76,11 @@ public class TicketController {
     public ResponseEntity<TicketDto> returnSkates(@PathVariable String ticketCode, Principal principal) {
         String username = principal != null ? principal.getName() : null;
         return ResponseEntity.ok(ticketService.returnSkates(ticketCode, username));
+    }
+
+    /** Müştəri öz onlayn biletini geri qaytarır: buza girişdən 10 dəqiqə keçənədək mümkündür. */
+    @PostMapping("/{ticketCode}/refund")
+    public ResponseEntity<RefundResultDto> refundTicket(@PathVariable String ticketCode, Principal principal) {
+        return ResponseEntity.ok(refundService.refund(ticketCode, principal.getName()));
     }
 }

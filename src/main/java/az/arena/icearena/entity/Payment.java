@@ -84,6 +84,18 @@ public class Payment {
     @Column
     private Integer quantity;
 
+    /** Ödəniş geri qaytarıldıqda (status REFUNDED) doldurulur. */
+    @Column
+    private LocalDateTime refundedAt;
+
+    /** Bu sifarişə faktiki tətbiq olunmuş promo kod (yalnız promo ən sərfəli endirim olduqda). */
+    @Column(length = 40)
+    private String promoCode;
+
+    /** Promo kodla verilmiş endirim məbləği. */
+    @Column(precision = 10, scale = 2)
+    private BigDecimal promoDiscountAmount;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     @ToString.Exclude

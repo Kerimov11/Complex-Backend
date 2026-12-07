@@ -61,4 +61,14 @@ public class TicketDto {
     private LocalDateTime skateReturnedAt;
     private Boolean skateReturned;
     private Boolean canReturnSkates;
+
+    // Geri qaytarma (onlayn biletlər)
+    /** Bu biletin ödənişi indi geri qaytarıla bilərmi. */
+    private Boolean canRefund;
+    /** Buza girişdən sonra geri qaytarmanın bitəcəyi an (girişdən 10 dəqiqə); giriş yoxdursa null. */
+    private LocalDateTime refundDeadline;
+    /** Sifarişin ödənilmiş məbləği (AZN). */
+    private BigDecimal paidAmount;
+    private Boolean refunded;
+    private LocalDateTime refundedAt;
 }

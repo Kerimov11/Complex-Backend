@@ -3,6 +3,7 @@ package az.arena.icearena.service.impl;
 import az.arena.icearena.dto.BookingPaymentRequest;
 import az.arena.icearena.dto.DiscountBreakdownDto;
 import az.arena.icearena.dto.DiscountRequest;
+import az.arena.icearena.entity.DiscountType;
 import az.arena.icearena.entity.Payment;
 import az.arena.icearena.entity.PaymentStatus;
 import az.arena.icearena.entity.Reservation;
@@ -17,6 +18,7 @@ import az.arena.icearena.repository.UserRepository;
 import az.arena.icearena.service.DiscountService;
 import az.arena.icearena.service.EmailService;
 import az.arena.icearena.service.PaymentService;
+import az.arena.icearena.service.PromoCodeService;
 import az.arena.icearena.service.RealtimeEventService;
 import az.arena.icearena.service.ReservationService;
 import az.arena.icearena.service.CustomerVerificationService;
@@ -53,6 +55,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final ReservationRepository reservationRepository;
     private final ReservationService reservationService;
     private final DiscountService discountService;
+    private final PromoCodeService promoCodeService;
     private final CustomerVerificationService customerVerificationService;
     private final EmailService emailService;
     private final RealtimeEventService realtimeEventService;
@@ -139,8 +142,13 @@ public class PaymentServiceImpl implements PaymentService {
                 : request.getReservationIds().stream().filter(id -> id != null).toList();
 
         BigDecimal amount = request.getAmount();
+        String appliedPromoCode = null;
+        BigDecimal appliedPromoDiscount = null;
         if (!reservationIds.isEmpty()) {
-            amount = verifyServerPrice(user, request, reservationIds);
+            PriceCheck check = verifyServerPrice(user, request, reservationIds);
+            amount = check.amount();
+            appliedPromoCode = check.promoCode();
+            appliedPromoDiscount = check.promoDiscount();
         }
         if (amount == null || amount.compareTo(BigDecimal.ZERO) < 0) {
             throw new BadRequestException("Ödəniş məbləği düzgün deyil.");
@@ -164,6 +172,8 @@ public class PaymentServiceImpl implements PaymentService {
                 .reservationIds(reservationIds.isEmpty()
                         ? null
                         : reservationIds.stream().map(String::valueOf).collect(Collectors.joining(",")))
+                .promoCode(appliedPromoCode)
+                .promoDiscountAmount(appliedPromoDiscount)
                 .user(user)
                 .build();
         Payment saved = paymentRepository.save(payment);
@@ -176,6 +186,11 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     @Transactional
     public Payment processPayment(String transactionId, PaymentStatus status) {
+        if (status == PaymentStatus.REFUNDED) {
+            // Geri qaytarma rezervasiyaları, seans yerini və konki stokunu da düzgün qaytaran ayrıca əməliyyatdır.
+            throw new BadRequestException(
+                    "Geri qaytarma bu əməliyyatla edilmir: müştəri «Biletlərim» bölməsindən geri qaytarmalıdır.");
+        }
         Payment payment = paymentRepository.findByTransactionId(transactionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found with transactionId: " + transactionId));
         if (status == PaymentStatus.SUCCESS && payment.getStatus() != PaymentStatus.SUCCESS) {
@@ -236,7 +251,11 @@ public class PaymentServiceImpl implements PaymentService {
      * Rezervasiyalardan tarix, müddət və say götürülür, endirim mühərriki
      * yenidən işlədilir və nəticə client məbləği ilə müqayisə olunur.
      */
-    private BigDecimal verifyServerPrice(User user,
+    /** Serverin təsdiqlədiyi məbləğ və (varsa) faktiki tətbiq olunmuş promo kod. */
+    private record PriceCheck(BigDecimal amount, String promoCode, BigDecimal promoDiscount) {
+    }
+
+    private PriceCheck verifyServerPrice(User user,
                                          BookingPaymentRequest request,
                                          List<Long> reservationIds) {
         List<Reservation> reservations = new ArrayList<>();
@@ -277,9 +296,12 @@ public class PaymentServiceImpl implements PaymentService {
                 .shaheed(request.getShaheed())
                 .shaheedCount(request.getShaheedCount())
                 .shaheedVerified(request.getShaheedVerified())
+                .promoCode(request.getPromoCode())
                 .build();
 
-        DiscountBreakdownDto discountResult = discountService.calculate(pricingRequest);
+        // Promo kodun limiti paralel sifarişlərlə aşılmasın deyə kodun sətri bu əməliyyat boyu kilidlənir.
+        promoCodeService.lockForUpdate(request.getPromoCode());
+        DiscountBreakdownDto discountResult = discountService.calculate(pricingRequest, user.getUsername());
         BigDecimal expected = discountResult.getFinalPrice();
         if (request.getAmount() == null || request.getAmount().compareTo(expected) != 0) {
             throw new BadRequestException(
@@ -299,7 +321,11 @@ public class PaymentServiceImpl implements PaymentService {
             }
             reservationRepository.saveAll(reservations);
         }
-        return expected;
+        boolean promoApplied = DiscountType.PROMO.name().equals(appliedType);
+        return new PriceCheck(
+                expected,
+                promoApplied ? discountResult.getPromoCode() : null,
+                promoApplied ? discountResult.getPromoDiscountAmount() : null);
     }
 
     /**

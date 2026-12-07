@@ -106,6 +106,29 @@ public class EmailService {
         sendHtml(toEmail, subject, html);
     }
 
+    @Async
+    public void sendRefundConfirmation(String toEmail,
+                                       String fullName,
+                                       String ticketCode,
+                                       String amountText) {
+        if (toEmail == null || toEmail.isBlank()) {
+            return;
+        }
+        String subject = "HƏİKK Buz Arenası — Ödənişiniz geri qaytarıldı (" + ticketCode + ")";
+        String details = "<div style='background:#0f172a;padding:16px;border-radius:12px;margin:12px 0;color:#e2e8f0;font-size:14px;line-height:1.7;'>"
+                + "<div><b>Bilet / QR Kodu:</b> <span style='color:#38bdf8;font-family:monospace;font-size:16px;'>" + escape(ticketCode) + "</span></div>"
+                + "<div><b>Geri qaytarılan məbləğ:</b> " + escape(amountText) + "</div>"
+                + "</div>";
+        String html = buildCardHtml(
+                "Bilet geri qaytarıldı",
+                "Hörmətli <b>" + escape(fullName) + "</b>,",
+                "Sorğunuza əsasən biletiniz ləğv edildi və ödənişiniz geri qaytarıldı.",
+                details,
+                "Bu bilet artıq istifadə oluna bilməz. Yeni bilet almaq üçün saytımıza yenidən daxil ola bilərsiniz."
+        );
+        sendHtml(toEmail, subject, html);
+    }
+
     private void sendHtml(String to, String subject, String html) {
         if (!isSmtpConfigured()) {
             log.info("[MAIL-SIMULATION] SMTP konfiqurasiya olunmayıb. Alıcı={}, Mövzu={}", to, subject);

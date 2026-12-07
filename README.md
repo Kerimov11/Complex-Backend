@@ -24,7 +24,7 @@ Production-da bu profili heç vaxt aktivləşdirməyin.
 | `ADMIN_PASSWORD` | İlk quraşdırmada | Bazada admin yoxdursa bu parolla ilk admin yaradılır (ən azı 10 simvol). |
 | `ADMIN_USERNAME`, `ADMIN_EMAIL` | Xeyr | İlk adminin adı (default `admin`) və e-poçtu. |
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Production-da | PostgreSQL. Verilməsə lokal H2 faylı istifadə olunur (konteynerdə itə bilər). |
-| `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | Şifrə bərpası üçün | SMTP. Konfiqurasiya yoxdursa bərpa kodu heç yerə göndərilmir. |
+| `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` | Şifrə bərpası, bilet alışı və geri qaytarma məktubları üçün | SMTP. Konfiqurasiya yoxdursa heç bir məktub göndərilmir. |
 | `SEED_DEMO_USERS` | Xeyr | `true` olarsa məlum parollu demo hesablar yaranır. **Production-da `false` qalmalıdır.** |
 | `CORS_ALLOWED_ORIGINS` | Tövsiyə olunur | Frontend ünvanı, vergüllə (məs. `https://complex-frontend.onrender.com`). Verilməsə bütün `https://*` mənşələrinə açıqdır və başlanğıcda xəbərdarlıq yazılır. |
 | `RATE_LIMIT_TRUSTED_PROXY_HOPS` | Tövsiyə olunur | Proksinin arxasında neçə etibarlı proksi var (Render üçün `1`). `0` olduqda `X-Forwarded-For`-un ilk qeydi istifadə olunur (saxtalaşdırıla bilər). |

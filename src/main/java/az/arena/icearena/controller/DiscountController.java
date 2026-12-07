@@ -7,6 +7,7 @@ import az.arena.icearena.service.DiscountService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.security.Principal;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -35,10 +36,12 @@ public class DiscountController {
     }
 
     @PostMapping("/apply")
-    @Operation(summary = "Səbət üçün avtomatik endirim hesablaması (public)")
+    @Operation(summary = "Səbət üçün avtomatik endirim hesablaması (public; promo kod yalnız daxil olmuş istifadəçi üçün)")
     public ResponseEntity<DiscountBreakdownDto> applyDiscount(
-            @Valid @RequestBody DiscountRequest request) {
-        return ResponseEntity.ok(discountService.calculate(request));
+            @Valid @RequestBody DiscountRequest request,
+            Principal principal) {
+        return ResponseEntity.ok(discountService.calculate(
+                request, principal == null ? null : principal.getName()));
     }
 
     @GetMapping

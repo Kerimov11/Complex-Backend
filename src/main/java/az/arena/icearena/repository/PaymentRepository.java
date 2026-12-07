@@ -33,6 +33,22 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     java.math.BigDecimal sumAmountByStatus(
             @org.springframework.data.repository.query.Param("status") PaymentStatus status);
 
+    /** Promo kodun istifadəsi ödənişlərdən hesablanır: yalnız PENDING və SUCCESS sayılır. */
+    long countByPromoCodeIgnoreCaseAndStatusIn(String promoCode,
+                                               java.util.Collection<PaymentStatus> statuses);
+
+    long countByPromoCodeIgnoreCaseAndUserIdAndStatusIn(String promoCode, Long userId,
+                                                        java.util.Collection<PaymentStatus> statuses);
+
+    long countByPromoCodeIgnoreCase(String promoCode);
+
+    @org.springframework.data.jpa.repository.Query(
+            "select coalesce(sum(p.promoDiscountAmount), 0) from Payment p "
+                    + "where upper(p.promoCode) = upper(:code) and p.status = :status")
+    java.math.BigDecimal sumPromoDiscount(
+            @org.springframework.data.repository.query.Param("code") String code,
+            @org.springframework.data.repository.query.Param("status") PaymentStatus status);
+
     List<Payment> findByPaymentDateBetween(LocalDateTime start, LocalDateTime end);
 
     List<Payment> findByChannelAndPaymentDateBetween(PaymentChannel channel,

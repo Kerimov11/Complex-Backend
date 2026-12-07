@@ -6,7 +6,15 @@ import az.arena.icearena.dto.DiscountRuleDto;
 import java.util.List;
 
 public interface DiscountService {
-    DiscountBreakdownDto calculate(DiscountRequest request);
+    /** Anonim hesablama: promo kod dəstəklənmir (promoCode göndərilsə daxil olmaq tələb olunur). */
+    default DiscountBreakdownDto calculate(DiscountRequest request) {
+        return calculate(request, null);
+    }
+
+    /**
+     * @param username daxil olmuş istifadəçinin adı (promo kodun şəxsi limiti üçün); anonimdirsə null.
+     */
+    DiscountBreakdownDto calculate(DiscountRequest request, String username);
 
     List<DiscountRuleDto> getActiveRules();
 

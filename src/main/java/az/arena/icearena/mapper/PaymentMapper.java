@@ -31,6 +31,9 @@ public class PaymentMapper {
                 .cashierUsername(payment.getCashierUsername())
                 .customerName(payment.getCustomerName())
                 .quantity(payment.getQuantity())
+                .refundedAt(payment.getRefundedAt())
+                .promoCode(payment.getPromoCode())
+                .promoDiscountAmount(payment.getPromoDiscountAmount())
                 .build();
     }
 

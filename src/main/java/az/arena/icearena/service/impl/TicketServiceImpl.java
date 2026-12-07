@@ -3,6 +3,8 @@ package az.arena.icearena.service.impl;
 
 import az.arena.icearena.dto.TicketDto;
 import az.arena.icearena.dto.TicketPurchaseRequest;
+import az.arena.icearena.entity.Payment;
+import az.arena.icearena.entity.PaymentStatus;
 import az.arena.icearena.entity.Reservation;
 import az.arena.icearena.entity.RoleName;
 import az.arena.icearena.entity.Session;
@@ -13,6 +15,7 @@ import az.arena.icearena.entity.User;
 import az.arena.icearena.exception.BadRequestException;
 import az.arena.icearena.exception.ResourceNotFoundException;
 import az.arena.icearena.mapper.TicketMapper;
+import az.arena.icearena.repository.PaymentRepository;
 import az.arena.icearena.repository.ReservationRepository;
 import az.arena.icearena.repository.SessionRepository;
 import az.arena.icearena.repository.SkateRepository;
@@ -20,6 +23,7 @@ import az.arena.icearena.repository.TicketRepository;
 import az.arena.icearena.repository.UserRepository;
 import az.arena.icearena.service.PaymentService;
 import az.arena.icearena.service.RealtimeEventService;
+import az.arena.icearena.service.RefundPolicy;
 import az.arena.icearena.service.ReservationActivationService;
 import az.arena.icearena.service.TicketService;
 import az.arena.icearena.service.CustomerVerificationService;
@@ -33,6 +37,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Objects;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +57,7 @@ public class TicketServiceImpl implements TicketService {
     private final ReservationRepository reservationRepository;
     private final SkateRepository skateRepository;
     private final TicketMapper ticketMapper;
+    private final PaymentRepository paymentRepository;
     private final PaymentService paymentService;
     private final CustomerVerificationService customerVerificationService;
     private final RealtimeEventService realtimeEventService;
@@ -251,7 +257,37 @@ public class TicketServiceImpl implements TicketService {
         return reservationGroupToDto(normalized, reservations);
     }
 
+    /** Rezervasiya → onu əhatə edən ödəniş (SUCCESS/REFUNDED, sonra PENDING, sonra FAILED üstünlüklə). */
+    private Map<Long, Payment> paymentsByReservation(Long userId) {
+        Map<Long, Payment> result = new HashMap<>();
+        for (Payment payment : paymentRepository.findByUserId(userId)) {
+            String csv = payment.getReservationIds();
+            if (csv == null || csv.isBlank()) {
+                continue;
+            }
+            for (String part : csv.split(",")) {
+                try {
+                    result.merge(Long.parseLong(part.trim()), payment,
+                            (a, b) -> paymentRank(b) > paymentRank(a) ? b : a);
+                } catch (NumberFormatException ignored) {
+                    // Natamam reference-i atırıq.
+                }
+            }
+        }
+        return result;
+    }
+
+    private int paymentRank(Payment payment) {
+        return switch (payment.getStatus()) {
+            case REFUNDED -> 4;
+            case SUCCESS -> 3;
+            case PENDING -> 2;
+            case FAILED -> 1;
+        };
+    }
+
     private List<TicketDto> reservationGroups(Long userId) {
+        Map<Long, Payment> paymentsByReservation = paymentsByReservation(userId);
         Map<String, List<Reservation>> groups = new LinkedHashMap<>();
         for (Reservation reservation : reservationRepository.findByUserId(userId)) {
             // Ödənişi tamamlanmamış (PENDING) sifarişlər "Biletlərim" bölməsinə düşməməlidir.
@@ -265,12 +301,18 @@ public class TicketServiceImpl implements TicketService {
             groups.computeIfAbsent(code, key -> new ArrayList<>()).add(reservation);
         }
         return groups.entrySet().stream()
-                .map(entry -> reservationGroupToDto(entry.getKey(), entry.getValue()))
+                .map(entry -> reservationGroupToDto(entry.getKey(), entry.getValue(), paymentsByReservation))
                 .filter(dto -> !"PENDING".equals(dto.getStatus()))
                 .toList();
     }
 
     private TicketDto reservationGroupToDto(String ticketCode, List<Reservation> reservations) {
+        return reservationGroupToDto(ticketCode, reservations, Map.of());
+    }
+
+    private TicketDto reservationGroupToDto(String ticketCode,
+                                            List<Reservation> reservations,
+                                            Map<Long, Payment> paymentsByReservation) {
         reservations.sort(Comparator.comparing(Reservation::getId,
                 Comparator.nullsLast(Comparator.naturalOrder())));
         Reservation first = reservations.get(0);
@@ -290,6 +332,33 @@ public class TicketServiceImpl implements TicketService {
                 .allMatch(r -> r.getStatus() == Reservation.Status.CONFIRMED);
         boolean anyCheckedIn = reservations.stream().anyMatch(r -> r.getCheckedInAt() != null);
         boolean anyHandedOut = reservations.stream().anyMatch(r -> r.getSkateHandedOutAt() != null);
+
+        // Geri qaytarma məlumatı: sifarişin ödənişləri (bir kod qrupu adətən tək ödənişə bağlıdır).
+        Map<Long, Payment> groupPayments = new LinkedHashMap<>();
+        for (Reservation reservation : reservations) {
+            Payment payment = paymentsByReservation.get(reservation.getId());
+            if (payment != null) {
+                groupPayments.put(payment.getId(), payment);
+            }
+        }
+        boolean hasPayments = !groupPayments.isEmpty();
+        boolean allPaymentsSuccess = hasPayments && groupPayments.values().stream()
+                .allMatch(p -> p.getStatus() == PaymentStatus.SUCCESS);
+        boolean allRefunded = hasPayments && groupPayments.values().stream()
+                .allMatch(p -> p.getStatus() == PaymentStatus.REFUNDED);
+        BigDecimal paidAmount = !hasPayments ? null : groupPayments.values().stream()
+                .filter(p -> p.getStatus() == PaymentStatus.SUCCESS || p.getStatus() == PaymentStatus.REFUNDED)
+                .map(Payment::getAmount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        LocalDateTime refundedAt = !allRefunded ? null : groupPayments.values().stream()
+                .map(Payment::getRefundedAt)
+                .filter(Objects::nonNull)
+                .max(LocalDateTime::compareTo)
+                .orElse(null);
+        boolean canRefund = allPaymentsSuccess && allConfirmed
+                && reservations.stream().allMatch(r -> RefundPolicy.withinWindow(r, now));
+        LocalDateTime refundDeadline = canRefund ? RefundPolicy.deadline(reservations) : null;
 
         List<Reservation> active = reservations.stream()
                 .filter(r -> Boolean.TRUE.equals(r.getSkateStockDeducted()))
@@ -313,7 +382,7 @@ public class TicketServiceImpl implements TicketService {
         String statusLabel;
         if (allCancelled) {
             status = "CANCELLED";
-            statusLabel = "Ləğv edilib";
+            statusLabel = allRefunded ? "Geri qaytarılıb" : "Ləğv edilib";
         } else if (anyPending) {
             status = "PENDING";
             statusLabel = "Ödəniş gözləyir";
@@ -442,6 +511,11 @@ public class TicketServiceImpl implements TicketService {
                 .skateReturned(anyReturned)
                 .skateReturnedAt(skateReturnedAt)
                 .canReturnSkates(canReturnSkates)
+                .canRefund(canRefund)
+                .refundDeadline(refundDeadline)
+                .paidAmount(paidAmount)
+                .refunded(allRefunded)
+                .refundedAt(refundedAt)
                 .build();
     }
 
