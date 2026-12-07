@@ -112,6 +112,15 @@
 				<artifactId>spring-boot-maven-plugin</artifactId>
 			</plugin>
 			<plugin>
+				<!-- Testlər production kimi Bakı vaxtında başlasın: JVM UTC-də başlayıb sonra Asia/Baku-ya keçəndə
+				     gecə 00:00-04:00 arası H2 tarixləri bir gün sürüşdürür (CI serverləri UTC-dədir). -->
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<argLine>-Duser.timezone=Asia/Baku</argLine>
+				</configuration>
+			</plugin>
+			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-compiler-plugin</artifactId>
 				<executions>
