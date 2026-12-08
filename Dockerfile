@@ -16,4 +16,6 @@ COPY --from=builder /app/target/*.jar app.jar
 ENV TZ=Asia/Baku
 ENV PORT=8080
 EXPOSE 8080
-ENTRYPOINT ["java", "-Duser.timezone=Asia/Baku", "-jar", "app.jar"]
+# Zəif CPU-lu (Render pulsuz) konteynerdə daha tez başlamaq üçün: yalnız C1 JIT (C2 kompilyasiyası başlanğıcda
+# CPU-nu tutmasın), sadə GC və yaddaş limitinə uyğun heap. Trafik az olduğu üçün pik performans itkisi əhəmiyyətsizdir.
+ENTRYPOINT ["java", "-XX:TieredStopAtLevel=1", "-XX:+UseSerialGC", "-XX:MaxRAMPercentage=75", "-Xss512k", "-Duser.timezone=Asia/Baku", "-jar", "app.jar"]
